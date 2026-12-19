@@ -1,0 +1,187 @@
+# apk-stream — agent notes
+
+A BrowserStack-style idea: upload any APK, use it in a browser tab. Google's
+apksim (the hidden `android apksim` command in the Android CLI) runs the app as
+a plain Linux process, no VM; we capture its screen, stream it, and send touches
+back. Exploration stage.
+
+Read `spike/FINDINGS.md` before changing direction: every measurement so far
+(frame rates, CPU and RAM per player, latency, costs) is there.
+
+## Board and hosting
+
+- Issues for this repo go in the Linear project **apk-stream** (team COS),
+  with the area label `android`; the `board` skill has the commands. The open
+  ideas are there. Follow-ups become issues there before the session ends.
+- Phones run in Railway sandboxes (Railway project `apk-stream`, checkpoint
+  `apk-stream-session`; numbers in FINDINGS.md). Hosting is otherwise open
+  (COS-395 compares hosts). Deploy nowhere but Railway without asking.
+
+## Layout
+
+- `session/`: one player's session as a container image. `start.sh` runs Xvfb
+  and the app in a window; `server.py` serves the page and a WebSocket (H.264
+  out, one frame per message; input and ping in), and follows the window when
+  the app turns (`size` messages); `player.html` decodes with WebCodecs, has
+  Back, Rotate and Dark mode, and the latency probe. `app.apk` is gitignored: copy one in.
+  A split APK set mounted at `/app/parts` (base named `base.apk`) runs
+  instead; `start.sh` installs it through apksim's adbd.
+- `frontdoor/`: the page that takes an APK or a split APK set (`.apkm`,
+  `.xapk`, `.apks`) and starts a phone for it. `frontdoor.py` is the server
+  (upload, checks, picking a set's parts, sessions, the idle reaper);
+  its `SAMPLES` lists apps the page offers to run without an upload (none
+  yet; a split-set sample goes in the checkpoint through
+  `spike/railway/setup.sh`);
+  `backends.py` holds the one `start()` call, for podman here or a Railway
+  sandbox per player; `index.html` is the page.
+- `spike/`: throwaway exploration. `ctl.py` is the control-socket client;
+  `serve.py` the first screenshot-based stream; `measure.py`, `encode.py`,
+  `capture.py` the measuring scripts; `container/` the no-GPU density tests;
+  `profiles/stream.json` a phone layout at half the pixels;
+  `testapps/spin` the test app; `railway/` the sandbox setup
+  (`setup.sh`), the checkpoint refresh (`refresh.sh`), the scripts they
+  put in the sandbox, `staging.sh` (staging on and off) and `try.sh` (a phone
+  on staging); `survey/` runs a
+  batch of APKs (F-Droid's, picked by `pick.py`) and records which start.
+
+## Running
+
+```bash
+cp spike/testapps/spin/app/build/outputs/apk/debug/app-debug.apk session/app.apk
+podman build -t apk-stream-session session/
+podman run --rm -p 127.0.0.1:8080:8080 -e STREAM_TOKEN=local apk-stream-session
+# open http://127.0.0.1:8080/?t=local
+```
+
+The front door, with phones in podman here (needs the image above) or in
+Railway sandboxes (needs the Railway CLI logged in and the
+`apk-stream-session` checkpoint from `spike/railway/setup.sh`):
+
+```bash
+python3 frontdoor/frontdoor.py                      # http://127.0.0.1:8000
+BACKEND=railway RAILWAY_PROJECT=c10f0f4e-758b-45ff-b493-8bd29fa8ff36 python3 frontdoor/frontdoor.py
+```
+
+Ctrl-C stops every phone it started. Locally it asks for no password unless
+`FRONTDOOR_PASSWORD` is set.
+
+It also runs as the Railway service `frontdoor` in the apk-stream project
+(`railway domain list -s frontdoor -e production` gives its URL). The
+service follows `main` on GitHub: a push that changes `frontdoor/` deploys
+it (root directory `/frontdoor`, watch path `/frontdoor/**`). The phones run
+from the checkpoint instead, and a push that changes `session/` refreshes it: the
+GitHub workflow `checkpoint.yml` runs `spike/railway/refresh.sh` (about 25 s),
+which copies the files in, saves the checkpoint and checks a fresh boot of
+it. `/app/checkpoint-commit` in a phone says which commit it runs. The
+workflow needs the repo secret `RAILWAY_TOKEN`, a project token for
+production. Every deploy ends running phones (`SWEEP_ON_START`). To deploy
+uncommitted work for a test:
+
+```bash
+railway up frontdoor --path-as-root --service frontdoor --detach
+```
+
+The service needs `FRONTDOOR_PASSWORD` (asked for on the page before a phone
+starts; without it nothing starts) and `RAILWAY_TOKEN`, a project token for
+the production environment, which its Railway CLI uses to make sandboxes.
+Costa sets both; never put either in the repo or a chat. `MAX_PHONES=5` caps
+phones at once and `SWEEP_ON_START=1` destroys every sandbox in the
+environment when it starts, so don't keep hand-made sandboxes there while it
+redeploys.
+
+What bounds the bill: a phone lasts at most `MAX_MINUTES` (10), and all
+phones share `DAILY_PHONE_HOURS` (10) per UTC day, counted from a phone being
+asked for until it stops. Past that, nothing starts and running phones stop;
+the page's header counts the time down. Railway's own spend limits are
+per workspace, and its hard limit ($50) would take every project offline,
+the website and analytics included. The count is in memory, so a redeploy
+resets the day's count.
+
+`APP_EXTRAS` sets the launch extras (default `--es mode probe`, the black
+screen that turns white while touched, which "Measure latency" needs; the
+button shows only with `&probe=1` in the player's URL);
+`-e APP_EXTRAS="--ei fps 30"` runs the GL load instead. `FPS=60` captures
+faster.
+
+The test app (`spike/testapps/spin`, build with `./gradlew :app:assembleDebug`)
+has three modes by launch extra: default GL (400 triangles; `--ei fps N` caps
+it like a game), `--es mode compose`, `--es mode probe`.
+
+apksim directly: `ANDROID_CLI_APKSIM=1 android apksim -- APP.apk --headless
+--instance NAME`. Its own docs are the best ones: `android apksim -- help` and
+`-- help COMMAND`.
+
+### Staging
+
+Test a change on staging before it goes to `main`. Staging is off unless
+someone is working on it (Costa, 2026-12-19): `staging.sh up` before testing,
+`staging.sh down` after, so its URL serves nothing the rest of the time. The
+Railway environment
+`staging` in the same project is a copy of production: its own `frontdoor`
+follows the `staging` branch, and
+its own `apk-stream-session` checkpoint (checkpoints belong to an
+environment), which `checkpoint.yml` refreshes on pushes to `staging` with
+the repo secret `RAILWAY_TOKEN_STAGING`. Its service has `MAX_PHONES=2`,
+`DAILY_PHONE_HOURS=2`, a project token for staging in `RAILWAY_TOKEN`, and a
+test password of its own, kept with the URL in `.env.staging` at the repo
+root (gitignored; never production's password). Its `SWEEP_ON_START` only
+reaches staging's sandboxes.
+
+```bash
+git push origin HEAD:staging                     # refreshes staging's checkpoint for session/; deploys frontdoor/ (and so switches it on)
+spike/railway/staging.sh up                      # deploy the staging branch's latest commit
+spike/railway/try.sh APP.apk                     # or try.sh --sample ID; prints the /s/<id> page to open
+spike/railway/staging.sh down                    # when done: removes the deployment and any phones left
+git push origin HEAD:main                        # once it works on staging
+```
+
+The phone lives while its `/s/<id>` page is open (that page's polling is the
+heartbeat). `RAILWAY_ENVIRONMENT=staging spike/railway/setup.sh` rebuilds
+staging's checkpoint whole. Agents test on staging, never on production:
+they don't sign in to production with Costa's password.
+
+## Gotchas
+
+- The control socket (`~/.apksim/run/<instance>/control.sock`) takes a text
+  line and answers `OK <n>\n` plus n bytes. It serves one connection at a
+  time: a second client hangs until the first disconnects. Share one.
+- Never drive a stream through `android apksim -- screenshot`: each CLI call
+  costs ~430 ms of start-up. Talk to the socket.
+- `screenshot` is PNG only and takes ~106 ms on a busy game frame. Fine for
+  ordinary apps; games need the window route (Xvfb + ffmpeg `x11grab`).
+- `--renderer software` covers Android's UI only. An app's own GL goes to the
+  host's EGL, which here is the RTX 3080. To see what a GPU-less box does, use
+  the containers (no `/dev/dri`, Mesa llvmpipe).
+- APKs need x86_64 native libraries.
+- Don't set `SDL_VIDEODRIVER`: it reaches the app, and a game's own SDL quits
+  with "x11 not available". `DISPLAY` alone is enough for apksim.
+- Keep `GLIBC_TUNABLES=glibc.rtld.execstack=2` where apps run: without it
+  glibc 2.41+ won't load older Flutter builds' `libapp.so`.
+- Debian trixie's Mesa (25.0.7) llvmpipe segfaults under Flutter's Impeller;
+  Railway's Ubuntu 26.04 Mesa (26.2.4) is fine. Local Flutter crashes in
+  `libgallium` are this, not apksim.
+- Measure CPU machine-wide from `/proc/stat`; `podman stats` under-reports.
+- Docker needs root on this machine; use rootless podman.
+- Railway sandboxes: `railway sandbox exec` passes stdin through (use it to
+  copy files in) and waits for it to close, so give it `/dev/null` when there
+  is nothing to send, `--detach` included. Flags like `-p`/`-e` go before
+  `--`; after it they become part of the command. A command that leaves
+  something running must background only that one process (`a; b &`, not
+  `a && b &`), or exec never returns. `pkill -f` patterns must not match the
+  exec'd command line itself, or the command kills its own shell.
+- After changing anything in `session/`, rebuild the podman image; the
+  Railway checkpoint follows on the push to `main`, or by hand with
+  `spike/railway/refresh.sh`. That copies files only: a package change in
+  `session/Dockerfile` needs `setup.sh`'s apt line run in the checkpoint too.
+  A new split-set sample goes in by hand, at `/app/samples/<name>` (create a
+  sandbox from the checkpoint, copy it in, checkpoint again).
+- apksim resizes its window only for `rotate` on the control socket; when an
+  app asks for landscape itself, the window stays portrait and the turned
+  display is letterboxed in it. server.py moves and resizes the window itself
+  (top left, the display's size) from the `DROIDSIM-RUN` lines in
+  `/tmp/app.out`. An app that takes a turn itself (`relaunched=0`) keeps
+  drawing at the old size, so one that asks for landscape at launch is
+  started again on its side (FINDINGS.md, "Rotation and dark mode").
+- `android apksim -- install` takes one APK; a split set goes in through
+  `apksim -- adbd` and `adb install-multiple`. Merging the parts into one
+  APK would mean re-signing it, which breaks Maps keys and Play Integrity.

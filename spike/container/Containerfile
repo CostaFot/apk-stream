@@ -1,0 +1,20 @@
+# A plain Linux box with no GPU: Xvfb for a virtual display, Mesa (llvmpipe) for
+# GL on the CPU, ffmpeg to capture and encode. The Android CLI and its apksim
+# pack are mounted in at run time (see run.sh), not baked in.
+FROM docker.io/library/debian:trixie-slim
+
+RUN apt-get update && apt-get install -y --no-install-recommends \
+      xvfb xauth x11-utils \
+      ffmpeg \
+      libegl1 libgles2 libgl1 libegl-mesa0 libgl1-mesa-dri libglx-mesa0 \
+      libx11-6 libxext6 libxrandr2 libxcursor1 libxi6 libxfixes3 libxss1 \
+      libxkbcommon0 libxrender1 libxinerama1 \
+      python3 procps ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+ENV ANDROID_CLI_APKSIM=1 \
+    PATH=/opt/android-cli:$PATH \
+    LIBGL_ALWAYS_SOFTWARE=1 \
+    GALLIUM_DRIVER=llvmpipe
+
+WORKDIR /spike

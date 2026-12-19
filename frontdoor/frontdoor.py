@@ -1,0 +1,550 @@
+"""The front door: take an APK, start a phone for it, hand the browser the stream.
+
+Run from the repo root:
+    python3 frontdoor/frontdoor.py                      # phones in podman here
+    BACKEND=railway RAILWAY_PROJECT=<id> python3 frontdoor/frontdoor.py
+
+Environment: HOST (127.0.0.1), PORT (8000), BACKEND (podman | railway),
+RAILWAY_PROJECT (or Railway's own RAILWAY_PROJECT_ID), RAILWAY_ENVIRONMENT
+(or RAILWAY_ENVIRONMENT_ID, else production), CHECKPOINT
+(apk-stream-session), IDLE_SECONDS (90: a phone nobody's page has asked
+about for this long is stopped), MAX_MINUTES (10 per phone), MAX_PHONES (5 at
+once), DAILY_PHONE_HOURS (10: phone time shared by everyone per UTC day; 0 for
+no budget), FRONTDOOR_PASSWORD, SWEEP_ON_START.
+
+The budget is what keeps the Railway bill bounded: Railway's spend limits are
+per workspace, and its hard limit takes every project offline. Phone time
+counts from a phone being asked for until it stops. Once the day's time is
+used, no phone starts and the running ones are stopped. It is kept in memory,
+so a restart of the front door starts the day's count again.
+
+An upload is one APK, or a split APK set (.apks, .apkm, .xapk: a zip of a base
+APK and its config splits, the way the Play Store installs apps). From a set
+it keeps the base, the x86_64 split and the density split closest to the
+phone's, and the phone installs them together. The page also offers
+the apps in samples/ (SAMPLES below) to run without an upload.
+
+FRONTDOOR_PASSWORD is asked for on the page before a phone starts. Listening
+anywhere but localhost without one, the front door starts nothing.
+SWEEP_ON_START=1 destroys every sandbox in the environment at start-up, for
+the ones a crash left running: set it only where nothing else makes them.
+"""
+
+import hmac
+import json
+import os
+import re
+import secrets
+import shutil
+import signal
+import subprocess
+import tempfile
+import threading
+import time
+import zipfile
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import unquote
+
+import backends
+
+HERE = Path(__file__).parent
+HOST = os.environ.get("HOST", "127.0.0.1")
+PORT = int(os.environ.get("PORT", "8000"))
+IDLE = int(os.environ.get("IDLE_SECONDS", "90"))
+MAX_AGE = int(os.environ.get("MAX_MINUTES", "10")) * 60
+MAX_UPLOAD = 512 * 1024 * 1024
+MAX_PHONES = int(os.environ.get("MAX_PHONES", "5"))
+BUDGET = float(os.environ.get("DAILY_PHONE_HOURS", "10")) * 3600
+PASSWORD = os.environ.get("FRONTDOOR_PASSWORD", "")
+LOCAL = HOST in ("127.0.0.1", "localhost", "::1")
+FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 minutes
+
+# Ready-to-run apps, so a visitor doesn't need one of their own. None yet.
+# An entry is an APK in samples/ ("file"), or a split set's folder ("parts"),
+# which on Railway is read from /app/samples/<parts> in the checkpoint.
+SAMPLES: dict[str, dict] = {}
+
+if os.environ.get("BACKEND", "podman") == "railway":
+    BACKEND = backends.Railway(
+        os.environ.get("RAILWAY_PROJECT") or os.environ["RAILWAY_PROJECT_ID"],
+        os.environ.get("RAILWAY_ENVIRONMENT_ID") or os.environ.get("RAILWAY_ENVIRONMENT", "production"),
+        os.environ.get("CHECKPOINT", "apk-stream-session"))
+else:
+    BACKEND = backends.Podman()
+
+
+def _sample_path(v):
+    return HERE / "samples" / (v.get("file") or v["parts"])
+
+
+# A sample runs if its files are here, or for a split set on Railway, in the
+# checkpoint.
+SAMPLES = {k: v for k, v in SAMPLES.items()
+           if _sample_path(v).exists() or ("parts" in v and BACKEND.name == "railway")}
+for v in SAMPLES.values():
+    path = _sample_path(v)
+    if path.is_file():
+        v["size"] = path.stat().st_size
+    elif path.is_dir():
+        v["size"] = sum(f.stat().st_size for f in path.glob("*.apk"))
+
+
+class Rejected(Exception):
+    pass
+
+
+def native_abis(path):
+    with zipfile.ZipFile(path) as z:
+        return {n.split("/")[1] for n in z.namelist()
+                if n.startswith("lib/") and n.endswith(".so") and n.count("/") >= 2}
+
+
+def x86_64_or_refuse(abis, filename, hint="add x86_64 to abiFilters or upload a universal build."):
+    if abis and "x86_64" not in abis:
+        raise Rejected(f"{filename} only has native code for {', '.join(sorted(abis))}. "
+                       f"Phones here run x86_64, so the app needs x86_64 libraries: {hint}")
+
+
+def analyze(path):
+    """Package and version from the Android CLI, where it's installed."""
+    if shutil.which("android"):
+        try:
+            out = subprocess.run(["android", "--no-metrics", "analyze", "--analysis=basic",
+                                  "--format=json", path], capture_output=True, text=True,
+                                 timeout=30).stdout
+            app = json.loads(out)["results"][0]["basic"]["appInfo"]
+            return app.get("packageName"), app.get("versionName")
+        except Exception:
+            pass
+    return None, None
+
+
+def check_upload(path, filename):
+    """What can be told before starting anything: is it an APK or a split APK
+    set, and does apksim on x86_64 Linux have native code to run. Returns the
+    app's path (the APK, or a folder holding the set) and what was found."""
+    try:
+        names = zipfile.ZipFile(path).namelist()
+    except zipfile.BadZipFile:
+        raise Rejected(f"{filename} isn't an APK: it isn't a zip archive.")
+    if "AndroidManifest.xml" in names:
+        abis = native_abis(path)
+        x86_64_or_refuse(abis, filename)
+        package, version = analyze(path)
+        return path, {"file": filename, "size": os.path.getsize(path), "abis": sorted(abis),
+                      "package": package, "version": version}
+    if "BundleConfig.pb" in names:
+        raise Rejected(f"{filename} is an app bundle (.aab), which only the Play Store installs. "
+                       "Upload a universal APK, or the split APKs bundletool makes from it (.apks).")
+    if "universal.apk" in names:             # bundletool build-apks --mode=universal
+        with zipfile.ZipFile(path) as z, open(path + ".apk", "wb") as out:
+            shutil.copyfileobj(z.open("universal.apk"), out)
+        os.replace(path + ".apk", path)
+        return check_upload(path, filename)
+    if any(n.endswith(".apk") for n in names):
+        return unpack_set(path, filename)
+    raise Rejected(f"{filename} isn't an APK: there's no AndroidManifest.xml at its root, "
+                   "and no APKs inside it.")
+
+
+# Config splits, as Android names them (split_config.x86_64.apk in an .apkm,
+# config.x86_64.apk in an .xapk, feature.config.x86_64.apk for a feature's) or
+# as bundletool does (splits/base-x86_64.apk, beside splits/base-master.apk).
+CONFIG_SPLIT = re.compile(r"(?:split_)?(?:(?P<group>.+)\.)?config\.(?P<q>[^.]+)")
+BUNDLETOOL_SPLIT = re.compile(r"splits/(?P<group>[^/]+)-(?P<q>[^-/]+)")
+ABIS = {"armeabi", "armeabi_v7a", "arm64_v8a", "x86", "x86_64", "mips", "mips64", "riscv64"}
+DPIS = {"ldpi": 120, "mdpi": 160, "tvdpi": 213, "hdpi": 240, "xhdpi": 320, "xxhdpi": 480,
+        "xxxhdpi": 640}
+PHONE_DPI = 210                              # session/profile.json
+
+
+def pick_parts(names, base_hint=None):
+    """The APKs of a split set to install: the base, every other non-config
+    part (feature modules), and of each part's config splits the x86_64 one,
+    the density closest to the phone's, and all the rest (languages). Returns
+    (base, [the others]) and the ABIs on offer."""
+    apks = [n for n in names if n.endswith(".apk")
+            and not n.startswith(("standalones/", "archive/", "__MACOSX/"))]
+    main, configs = [], {}                   # configs: group -> [(qualifier, name)]
+    for n in apks:
+        stem = n[:-4]
+        m = BUNDLETOOL_SPLIT.fullmatch(stem)
+        if m and m["q"] != "master":
+            configs.setdefault(m["group"], []).append((m["q"], n))
+            continue
+        m = CONFIG_SPLIT.fullmatch(os.path.basename(stem))
+        if m:
+            configs.setdefault(m["group"] or "base", []).append((m["q"], n))
+        else:
+            main.append(n)
+    if not main:
+        raise Rejected("there's no base APK among the APKs inside it.")
+    named = [n for n in main if os.path.basename(n) in ("base.apk", "base-master.apk", base_hint)]
+    base = named[0] if named else max(main, key=lambda n: names[n])
+    offered = {q for parts in configs.values() for q, _ in parts if q in ABIS}
+    keep = [n for n in main if n != base]
+    for parts in configs.values():
+        dpis = [(q, n) for q, n in parts if q in DPIS]
+        if dpis:
+            keep.append(min(dpis, key=lambda p: (abs(DPIS[p[0]] - PHONE_DPI), -DPIS[p[0]]))[1])
+        keep += [n for q, n in parts if q == "x86_64"]
+        keep += [n for q, n in parts if q not in ABIS and q not in DPIS]
+    return base, keep, offered
+
+
+def unpack_set(path, filename):
+    with zipfile.ZipFile(path) as z:
+        sizes = {i.filename: i.file_size for i in z.infolist()}
+        meta = {}
+        for name in ("info.json", "manifest.json"):     # .apkm's, .xapk's
+            if name in sizes and sizes[name] < 1 << 20:
+                try:
+                    meta = json.loads(z.read(name))
+                except ValueError:
+                    pass
+        package = meta.get("pname") or meta.get("package_name")
+        try:
+            base, others, offered = pick_parts(sizes, package and package + ".apk")
+        except Rejected as e:
+            raise Rejected(f"{filename} isn't a split APK set: {e}")
+        x86_64_or_refuse({a.replace("_v", "-v") for a in offered}, filename,
+                         "this set has no x86_64 split. Look for one that does, or a universal APK.")
+        if sum(sizes[n] for n in [base, *others]) > 2 * MAX_UPLOAD:
+            raise Rejected(f"{filename} unpacks to more than {2 * MAX_UPLOAD / 1e6:.0f} MB.")
+        folder = tempfile.mkdtemp(prefix="frontdoor-set-")
+        os.chmod(folder, 0o755)               # the container reads it as its own root
+        try:
+            files = {base: "base.apk"}         # start.sh looks for base.apk
+            for n in others:
+                out = os.path.basename(n)
+                while out in files.values():
+                    out = "_" + out
+                files[n] = out
+            for n, out in files.items():
+                with z.open(n) as src, open(os.path.join(folder, out), "wb") as dst:
+                    shutil.copyfileobj(src, dst, 1 << 20)
+                os.chmod(os.path.join(folder, out), 0o644)
+            parts = [os.path.join(folder, f) for f in files.values()]
+            abis = set().union(*(native_abis(p) for p in parts))
+            x86_64_or_refuse(abis, filename)
+        except BaseException:
+            shutil.rmtree(folder)
+            raise
+    os.unlink(path)
+    a_package, version = analyze(parts[0])
+    return folder, {"file": filename, "size": sum(os.path.getsize(p) for p in parts),
+                    "abis": sorted(abis), "parts": sorted(files.values()),
+                    "package": a_package or package,
+                    "version": version or meta.get("release_version") or meta.get("version_name"),
+                    "name": meta.get("app_name") or meta.get("name")}
+
+
+class Session:
+    def __init__(self, path, info, owned=True, preinstalled=None):
+        """path: the APK or the folder holding a split set, deleted at the end
+        if owned. preinstalled: a sample's folder in the Railway checkpoint."""
+        self.id = secrets.token_urlsafe(9)
+        self.path, self.owned, self.preinstalled, self.app = path, owned, preinstalled, info
+        self.token = secrets.token_urlsafe(18)
+        self.created = self.seen = time.time()
+        self.state, self.error, self.ended_why = "starting", None, None
+        self.steps = [{"name": "check", "detail": self._describe(info), "t": 0.0}]
+        self.ready_at, self.stopped_at = None, None
+        self.phone, self.stopper = None, None
+        self.lock = threading.Lock()
+        threading.Thread(target=self._start, daemon=True).start()
+
+    @staticmethod
+    def _describe(info):
+        name = info["package"] or info["file"]
+        if info["version"]:
+            name += " " + info["version"]
+        native = ", ".join(info["abis"]) if info["abis"] else "no native code"
+        parts = f" in {len(info['parts'])} split APKs" if info.get("parts") else ""
+        return f"{name} · {info['size'] / 1e6:.1f} MB{parts} · {native}"
+
+    def step(self, name, detail=""):
+        self.steps.append({"name": name, "detail": detail, "t": round(time.time() - self.created, 1)})
+
+    def _started(self, phone):
+        with self.lock:
+            self.phone = phone
+            ended = self.state == "ended"
+        if ended:                           # ended before there was anything to stop
+            phone.stop()
+
+    def _start(self):
+        try:
+            phone = BACKEND.start(self.path, self.token, self.step, self._started,
+                                  preinstalled=self.preinstalled)
+        except Exception as e:
+            with self.lock:
+                if self.state != "ended":
+                    self.state, self.stopped_at = "failed", time.time()
+                    self.error = (str(e) if isinstance(e, backends.StartFailed)
+                                  else f"{type(e).__name__}: {e}")
+                    self.step("failed", self.error)
+            self._cleanup()
+            return
+        with self.lock:
+            if self.state == "ended":       # end() has stopped it, or is stopping it
+                self._cleanup()
+                return
+            self.state = "ready"
+            self.ready_at = round(time.time() - self.created, 1)
+            self.step("ready", f"on {phone.where}")
+
+    def end(self, why):
+        with self.lock:
+            if self.state in ("ended", "failed"):
+                return
+            self.state, self.ended_why, self.stopped_at = "ended", why, time.time()
+            phone = self.phone
+        self.step("ended", why)
+        if phone:
+            self.stopper = threading.Thread(target=lambda: (phone.stop(), self._cleanup()))
+            self.stopper.start()
+
+    def _cleanup(self):
+        if not self.owned:
+            return
+        if os.path.isdir(self.path):
+            shutil.rmtree(self.path, ignore_errors=True)
+        else:
+            try:
+                os.unlink(self.path)
+            except FileNotFoundError:
+                pass
+
+    def public(self):
+        return {"id": self.id, "state": self.state, "app": self.app, "steps": self.steps,
+                "error": self.error, "readyAt": self.ready_at, "endedWhy": self.ended_why,
+                "player": self.phone.player if self.state == "ready" else None,
+                "age": round(time.time() - self.created, 1)}
+
+
+SESSIONS: dict[str, Session] = {}
+
+
+def used_today(now=None):
+    """Phone-seconds used since midnight UTC, by every session."""
+    now = now or time.time()
+    midnight = now - now % 86400
+    return sum(max(0.0, (s.stopped_at or now) - max(s.created, midnight))
+               for s in list(SESSIONS.values()))
+
+
+def over_budget():
+    return BUDGET > 0 and used_today() >= BUDGET
+
+
+def reaper():
+    while True:
+        time.sleep(5)
+        now = time.time()
+        spent = over_budget()
+        for s in list(SESSIONS.values()):
+            if s.state in ("starting", "ready"):
+                if now - s.seen > IDLE:
+                    s.end("this tab stopped checking in")
+                elif now - s.created > MAX_AGE:
+                    s.end(f"it reached the {MAX_AGE // 60}-minute limit")
+                elif spent:
+                    s.end("today’s phone time ran out")
+
+
+def end_all():
+    live = [s for s in SESSIONS.values() if s.state in ("starting", "ready")]
+    for s in live:
+        s.end("the server restarted")
+    for s in live:                       # wait for each phone's stop to land
+        if s.stopper:
+            s.stopper.join(timeout=60)
+
+
+class Handler(BaseHTTPRequestHandler):
+    def log_message(self, fmt, *args):
+        if not str(args[0] if args else "").startswith("GET /api/sessions/"):
+            super().log_message(fmt, *args)
+
+    def _json(self, code, obj):
+        body = json.dumps(obj).encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _session(self, sid):
+        s = SESSIONS.get(sid)
+        if not s:
+            self._json(404, {"error": "No such session. It may have ended when the server restarted."})
+        return s
+
+    def do_GET(self):
+        path = self.path.split("?")[0]
+        if path == "/" or re.fullmatch(r"/s/[\w-]+", path):
+            body = (HERE / "index.html").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "text/html; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/api/config":
+            self._json(200, {"backend": BACKEND.name, "where": BACKEND.where, "idleSeconds": IDLE,
+                             "maxMinutes": MAX_AGE // 60, "budgetHours": BUDGET / 3600,
+                             "usedHours": round(used_today() / 3600, 4),
+                             "running": sum(s.state in ("starting", "ready") for s in SESSIONS.values()),
+                             "needsPassword": bool(PASSWORD) or not LOCAL,
+                             "samples": [{"id": k, "name": v["name"], "about": v["about"],
+                                          "size": v["size"]}
+                                         for k, v in SAMPLES.items()]})
+        elif m := re.fullmatch(r"/api/sessions/([\w-]+)", path):
+            if s := self._session(m.group(1)):
+                s.seen = time.time()          # an open page polls: that's the heartbeat
+                self._json(200, s.public())
+        else:
+            self._json(404, {"error": "not found"})
+
+    def do_POST(self):
+        path = self.path.split("?")[0]
+        if path == "/api/sessions":
+            return self._upload()
+        if m := re.fullmatch(r"/api/sessions/([\w-]+)/end", path):
+            if s := self._session(m.group(1)):
+                s.end("you ended it")
+                self._json(200, s.public())
+            return
+        self._json(404, {"error": "not found"})
+
+    def _client(self):
+        fwd = self.headers.get("X-Forwarded-For")
+        return fwd.split(",")[0].strip() if fwd else self.client_address[0]
+
+    def _password_refusal(self, size):
+        """None if this upload may start a phone, else (code, message)."""
+        if not PASSWORD:
+            if LOCAL:
+                return None
+            return 503, "No password is set on the server (FRONTDOOR_PASSWORD), so it starts nothing."
+        now, who = time.time(), self._client()
+        fails = FAILS[who] = [t for t in FAILS.get(who, []) if now - t < 600]
+        if len(fails) >= 5:
+            self.close_connection = True       # don't take the body from a guesser
+            return 429, "Too many wrong passwords. Try again in ten minutes."
+        given = unquote(self.headers.get("X-Password") or "")
+        if hmac.compare_digest(given.encode(), PASSWORD.encode()):
+            return None
+        fails.append(now)
+        time.sleep(1)
+        return 401, "Wrong password." if given else "Enter the password first."
+
+    def _upload(self):
+        """A phone for the uploaded APK or split set, or with X-Sample and no
+        body, for a sample."""
+        size = int(self.headers.get("Content-Length") or 0)
+        filename = os.path.basename(unquote(self.headers.get("X-Filename") or "app.apk"))[:120]
+        sample_id = self.headers.get("X-Sample")
+        sample = SAMPLES.get(sample_id) if sample_id else None
+        if sample_id and not sample:
+            self._drain(min(size, MAX_UPLOAD))
+            return self._json(404, {"error": f"There's no sample called {sample_id}."})
+        refusal = self._password_refusal(size)
+        if not refusal and over_budget():
+            refusal = 429, (f"Today’s phone time is used up ({BUDGET / 3600:g} hours, shared by "
+                            "everyone). It starts again at midnight UTC.")
+        if not refusal and sum(s.state in ("starting", "ready") for s in SESSIONS.values()) >= MAX_PHONES:
+            refusal = 429, (f"{MAX_PHONES} phones are already running, the most at once. "
+                            "End one, or wait for it to shut down.")
+        if refusal:
+            if not self.close_connection and 0 < size <= MAX_UPLOAD:
+                self._drain(size)              # so the browser reads the answer
+            return self._json(*refusal[:1], {"error": refusal[1]})
+        if sample:
+            path = _sample_path(sample)
+            info = {"file": path.name, "size": sample["size"], "package": sample["package"],
+                    "version": sample["version"], "name": sample["name"]}
+            if path.is_file():
+                info["abis"] = sorted(native_abis(path))
+            else:
+                info["abis"] = sample["abis"]
+                info["parts"] = sample["files"]
+            s = Session(str(path), info, owned=False,
+                        preinstalled=sample.get("parts") if BACKEND.name == "railway" else None)
+            SESSIONS[s.id] = s
+            return self._json(201, {"id": s.id})
+        if not size:
+            return self._json(400, {"error": "The upload was empty."})
+        if size > MAX_UPLOAD:
+            return self._json(413, {"error": f"{filename} is {size / 1e6:.0f} MB; the limit is "
+                                             f"{MAX_UPLOAD / 1e6:.0f} MB."})
+        fd, apk = tempfile.mkstemp(prefix="frontdoor-", suffix=".apk")
+        with os.fdopen(fd, "wb") as f:
+            left = size
+            while left:
+                chunk = self.rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    break
+                f.write(chunk)
+                left -= len(chunk)
+        os.chmod(apk, 0o644)                  # the container reads it as its own root
+        try:
+            path, info = check_upload(apk, filename)
+        except Rejected as e:
+            os.unlink(apk)
+            return self._json(422, {"error": str(e)})
+        s = Session(path, info)
+        SESSIONS[s.id] = s
+        self._json(201, {"id": s.id})
+
+    def _drain(self, size):
+        while size:
+            chunk = self.rfile.read(min(size, 1 << 20))
+            if not chunk:
+                break
+            size -= len(chunk)
+
+
+def sweep():
+    """Destroy the sandboxes a crash or a redeploy left running."""
+    rc, out = BACKEND._cli("sandbox", "list", "--json", check=False)
+    try:
+        boxes = json.loads(out or "[]")
+    except json.JSONDecodeError:
+        rc = 1
+    if rc != 0:
+        print("sweep: couldn't list sandboxes; is RAILWAY_TOKEN set to a project token?", flush=True)
+        return
+    print(f"sweep: Railway answers, {len(boxes)} sandbox(es) left over", flush=True)
+    for box in boxes:
+        print(f"sweep: destroying leftover sandbox {box['id']}", flush=True)
+        BACKEND._cli("sandbox", "destroy", "--id", box["id"], check=False)
+
+
+def _interrupt(*_):
+    raise KeyboardInterrupt
+
+
+def main():
+    threading.Thread(target=reaper, daemon=True).start()
+    if os.environ.get("SWEEP_ON_START") == "1" and BACKEND.name == "railway":
+        sweep()                              # before serving, so it can't catch a new phone
+    if not PASSWORD and not LOCAL:
+        print("FRONTDOOR_PASSWORD isn't set: no phone will start", flush=True)
+    server = ThreadingHTTPServer((HOST, PORT), Handler)
+    signal.signal(signal.SIGTERM, _interrupt)
+    print(f"front door on http://{HOST}:{PORT}, phones on {BACKEND.where}", flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        print("stopping every phone…", flush=True)
+        end_all()
+
+
+if __name__ == "__main__":
+    main()

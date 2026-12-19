@@ -1,0 +1,5 @@
+__pycache__/
+.claude/
+
+# Staging front door URL and test password, for agents
+.env.staging

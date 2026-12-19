@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Container entrypoint: a virtual display, the app in a window on it (restarted
+# if it exits), and the session server in front.
+#
+# The app is /app/app.apk, or a split APK set: the .apk files in /app/parts
+# (a base and its config splits, as the Play Store hands them out).
+set -u
+W=${WIDTH:-540}; H=${HEIGHT:-1200}
+
+# A square screen, so the app's window fits either way up: when an app asks for
+# landscape, apksim turns its display and resizes the window to 1200x540.
+# server.py keeps the window in the top left corner and captures
+# only that much of the screen.
+S=$(( W > H ? W : H ))
+Xvfb :99 -screen 0 "${S}x${S}x24" -br -nolisten tcp &
+# apksim's stdout goes here too: server.py follows the window's size from its
+# "DROIDSIM-RUN window" and "display-changed" lines.
+EVENTS=${APP_EVENTS:-/tmp/app.out}
+: > "$EVENTS"
+# The same phone on its side, for an app that asks for landscape as it starts:
+# server.py writes "landscape" here and quits the app, and the loop below starts
+# it again on this profile, so it draws for the right shape from the start.
+ORIENTATION=${APP_ORIENTATION:-/tmp/orientation}
+rm -f "$ORIENTATION"
+python3 -c 'import json, sys
+p = json.load(open(sys.argv[1])); p["width"], p["height"] = p["height"], p["width"]
+json.dump(p, open(sys.argv[2], "w"))' /app/profile.json /tmp/profile-landscape.json
+# Only DISPLAY: apksim finds X11 by itself, and SDL_VIDEODRIVER=x11 would reach
+# the app too, where a game's own SDL (built for Android) quits with "x11 not
+# available". The tunable lets glibc 2.41+ load libraries that ask for an
+# executable stack (older Flutter builds' libapp.so); without it they don't start.
+# Both from the APK survey (spike/FINDINGS.md).
+export DISPLAY=:99 GLIBC_TUNABLES=glibc.rtld.execstack=2
+
+apksim() { android --no-metrics apksim -- "$@"; }
+
+# A line starting "apk-stream: " is for the front door, which shows it to the
+# player instead of waiting for a frame that won't come.
+install_parts() {
+  # apksim's own install takes one APK; its adb endpoint takes a set. Only
+  # once: the restart loop runs the installed package.
+  apksim adbd --instance s --headless > /tmp/adbd.log 2>&1 &
+  local adbd=$! out pkg
+  for _ in $(seq 1 60); do
+    adb devices 2>/dev/null | grep -q '^emulator-5554[[:space:]]*device' && break
+    sleep 0.5
+  done
+  out=$(adb -s emulator-5554 install-multiple /app/parts/*.apk 2>&1)
+  echo "$out" >&2
+  adb kill-server >/dev/null 2>&1
+  kill "$adbd"; wait "$adbd" 2>/dev/null
+  if ! grep -q '^Success' <<< "$out"; then
+    why=$(grep -o 'INSTALL_[A-Z_]*[^]]*' <<< "$out" | head -1)
+    echo "apk-stream: Android refused to install the set: ${why:-$(tail -1 <<< "$out")}" >&2
+    return 1
+  fi
+  # The front door names the base part base.apk.
+  pkg=$(android --no-metrics analyze --analysis=basic --format=json /app/parts/base.apk |
+    python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["basic"]["appInfo"]["packageName"])')
+  [ -n "$pkg" ] || { echo "apk-stream: couldn't read the package name from base.apk" >&2; return 1; }
+  echo "$pkg"
+}
+
+if compgen -G '/app/parts/*.apk' > /dev/null; then
+  pkg=$(install_parts) || pkg=
+  APP=(run "$pkg")
+else
+  APP=(/app/app.apk)
+fi
+sleep 1
+
+if [ "${APP[0]}" != run ] || [ -n "${APP[1]}" ]; then
+  (
+    while true; do
+      profile=/app/profile.json
+      [ "$(cat "$ORIENTATION" 2>/dev/null)" = landscape ] && profile=/tmp/profile-landscape.json
+      # APP_EXTRAS: launch-intent extras, e.g. "--es mode probe" or "--ei fps 30"
+      apksim "${APP[@]}" --window --scale 1 --audio null \
+        --profile "$profile" --instance s ${APKSIM_ARGS:-} -- ${APP_EXTRAS:-} \
+        > >(tee -a "$EVENTS")
+      echo "app exited with $?, restarting" >&2
+      sleep 1
+    done
+  ) &
+fi
+
+exec python3 /app/server.py

@@ -1,0 +1,43 @@
+# Phones run from the Railway checkpoint apk-stream-session, not from the
+# frontdoor service, so a push that changes session/ only reaches them once the
+# checkpoint has the new files. spike/railway/refresh.sh puts them in.
+# Each environment has its own checkpoint: a push to main refreshes
+# production's, a push to staging refreshes staging's.
+name: Refresh the phone checkpoint
+
+on:
+  push:
+    branches: [main, staging]
+    paths:
+      - session/**
+      - spike/railway/refresh.sh
+      - spike/railway/restart.sh
+      - spike/railway/cpu.sh
+      - .github/workflows/checkpoint.yml
+  workflow_dispatch:
+
+# One at a time per branch; a newer push waits for the run in progress, then goes.
+concurrency:
+  group: checkpoint-${{ github.ref_name }}
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install the Railway CLI
+        run: |
+          v=5.71.0   # the front door's, frontdoor/Dockerfile
+          mkdir /tmp/cli
+          curl -fsSL "https://github.com/railwayapp/cli/releases/download/v$v/railway-v$v-x86_64-unknown-linux-musl.tar.gz" | tar -xz -C /tmp/cli
+          sudo find /tmp/cli -name railway -type f -exec install -m 755 {} /usr/local/bin/railway \;
+          railway --version
+      - name: Refresh the checkpoint
+        run: bash spike/railway/refresh.sh
+        env:
+          # A project token for the apk-stream project's production environment,
+          # or for its staging environment on the staging branch.
+          RAILWAY_TOKEN: ${{ github.ref_name == 'staging' && secrets.RAILWAY_TOKEN_STAGING || secrets.RAILWAY_TOKEN }}
+          RAILWAY_ENVIRONMENT: ${{ github.ref_name == 'staging' && 'staging' || 'production' }}

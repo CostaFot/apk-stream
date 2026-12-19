@@ -1,0 +1,91 @@
+package	versionCode	file	sha256	mb	native	minSdk	game	categories	name
+ch.tichu.counter	16	ch.tichu.counter_16.apk	25e13408e3714a51a3f26bcf713ef2586b6049220c79f132ed309487bc001662	2.3	arm64-v8a,armeabi-v7a,x86,x86_64	26	game	Card Game	Tichu Counter
+com.bagaturchess	138	com.bagaturchess_138.apk	9b3685e58c0f57cc310ac61261a286ec9385a3f8ac18b059fb8c74ac1fb8b460	10.9	-	23	game	Board Game,Sports & Health	Bagatur Chess Engine
+com.bombfork.opensecretsanta	6	com.bombfork.opensecretsanta_6.apk	013005d321215cecfe24144c79ae5ccfa0b852f34b8d75b9d75b999e7928075f	1.3	-	23	game	Party Game	Open Secret Santa
+com.jeffliu.balancetheball	4	com.jeffliu.balancetheball_4.apk	6180534b151e4d50365b21483f3719e32f207a42675dee20227de449c875c1e2	0.0	-	14	game	Action Game	Balance the Ball
+com.kaeruct.gotosleep	5	com.kaeruct.gotosleep_5.apk	e1a6da73d02a5a02d1b3cbfbe2477985357f096bd07c7def3a6ea40900cc2362	1.9	-	20	game	Casual Game	Go To Sleep
+com.quaap.fishberserker	23	com.quaap.fishberserker_23.apk	9c9b55182ec006e08240e0a22df2eee2d11fdaa8cdc3ba2cca1d7d76aca72b50	2.8	-	19	game	Puzzle Game	Seafood Berserker!
+com.sidhant.goose	13	com.sidhant.goose_13.apk	d8c280cb773827d57efc605d233e4b6e1e7dcf4916ecdbb7b42bf81de9103e50	8.2	x86_64	24	game	Casual Game	Goose: Tap & Fly Arcade
+com.sidhant.learnmath	63	com.sidhant.learnmath_63.apk	46bcfe70349b2ce2890c4fa06ed4a2853ab6806bb0c42e503ac8f3989d96ddc9	8.6	x86_64	24	game	Educational Game,Puzzle Game	Learn Math
+com.sidhant.mahjong	20093	com.sidhant.mahjong_20093.apk	9b8654270fd8deae03af5980c5d34353162b1f9e1fcfb8c058bba2ef4dffe2d5	8.0	x86_64	24	game	Puzzle Game	Mahjong Solitaire
+com.tacticmaster	45	com.tacticmaster_45.apk	784805376e13dbba0b4692508143ebb2bab52e73935c266fcd654b86ca5e0ec0	18.2	-	24	game	Board Game	TacticMaster
+dev.corruptedark.openchaoschess	53	dev.corruptedark.openchaoschess_53.apk	3d1d63a593bd4844a3e4948b83dbb7c2e53165d8cb62c361c0a2ab20f3834e75	1.1	-	16	game	Board Game	Open Chaos Chess
+dev.lorsupra.tabi	8	dev.lorsupra.tabi_8.apk	fedcc948ec01b3ae6b5ba8cf11c3cfc93bb0bfbaeeae8b549112565d73bb5a74	1.9	arm64-v8a,armeabi-v7a,x86,x86_64	26	game	Educational Game,Science & Education	TABI
+dev.serwin.AnarchRE	4	dev.serwin.AnarchRE_4.apk	55fd3ec1aeb953de7c933a835a96ed40ad9579a66ff65ba07f0279e283cb65cd	3.8	arm64-v8a,armeabi-v7a,x86,x86_64	21	game	Shooter Game	Anarch RE
+eu.quelltext.counting	3	eu.quelltext.counting_3.apk	98fe65f21ff8e51918b94e80d25d99d52f5527d24a69dcd8dd9ca1a5da9b7a02	2.4	-	1	game	Educational Game,Science & Education	12345 - Learn Counting
+eu.quelltext.memory	7	eu.quelltext.memory_7.apk	4dd3957983e3c3f38c673f898d9659d5e0251f97137bab5254eafdcdbc9fa27c	3.0	-	1	game	Educational Game,Science & Education	Learning Memory
+eu.veldsoft.colors.overflow	2	eu.veldsoft.colors.overflow_2.apk	9379d59dc2ce71e151d1d8e77721e38411d075164e808afffbca730c90bb4c52	3.9	-	21	game	Puzzle Game	Colors Overflow
+eu.veldsoft.vitosha.blackjack	2	eu.veldsoft.vitosha.blackjack_2.apk	87bf55d4eab43c7f2b0c0fd5e15f9adb69adec90aac33397f7c97637cdad7184	1.6	-	15	game	Card Game	Vitosha Blackjack
+eve.game.tracker	2	eve.game.tracker_2.apk	38a6f7aa3874bdacd4e0f2a167386c338c34bf1fcc4d57eb70c222c2272f5250	2.4	arm64-v8a,armeabi-v7a,x86,x86_64	29	game	Card Game,Game Helper	Eve Game Tracker
+fr.pierre.chiffreslettres	134	fr.pierre.chiffreslettres_134.apk	55adba599661d80e12cb33021bd993d9af8cc58277a3fa9e5c49d022b6ae8aaf	38.7	arm64-v8a,armeabi-v7a,x86,x86_64	33	game	Puzzle Game,Word Game	Numbers & Letters
+io.github.acidefluorhydrique.carrot	13	io.github.acidefluorhydrique.carrot_13.apk	93b72bdda34732671c68cb08528edf8388e4ae0733be4d32adb606843f3873e0	2.8	-	26	game	Strategy Game	The Last Carrot
+io.github.patrickric.connectfourstudio	2	io.github.patrickric.connectfourstudio_2.apk	988b136573a7d0376ed79d379f962b1c0971a5fc1f81023c3a1f5d7895057a95	6.4	-	21	game	Board Game,Strategy Game	ConnectFour Studio
+io.github.vipaol.mobapp.game	24	io.github.vipaol.mobapp.game_24.apk	6dd68fa993a43787d42198248057dbeb26e2bcaf1c8ff65a885535a7ae02ecec	0.7	-	1	game	Action Game	Mobapp Game
+org.asafonov.blockbuster	12	org.asafonov.blockbuster_12.apk	26d763ba7360fe0b4bde3e571b7bd92d8a2a05e695f5835e12421e38cfc204d1	0.2	-	29	game	Action Game	Block'Buster
+org.kirkezz.rttt	3	org.kirkezz.rttt_3.apk	704fa51869ad7ff441edb8831fad7044141d62c4ccce610cfe5117476770a8af	23.4	arm64-v8a,armeabi-v7a,x86,x86_64	21	game	Board Game	RTTT
+org.mattvchandler.a2050	190010010	org.mattvchandler.a2050_190010010.apk	98a0e75e589c319093db56cf98bfa32d920b9436a9cbe7c30b32dcf7a4a6d284	5.1	arm64-v8a,armeabi-v7a,x86,x86_64	19	game	Puzzle Game	2050
+org.playhex.twa	2026111700	org.playhex.twa_2026111700.apk	67c539b993ffcfe444bc4a5fb6d83bc41b54aa133d29741b1d0c7bb37d9fff07	1.0	-	23	game	Board Game	PlayHex
+org.scotthamilton.trollslate	30000000	org.scotthamilton.trollslate_30000000.apk	24282aa7dcdc3e1f84c31f662e25c4403b54996cba6524922d07aec9f9d281c4	1.7	-	21	game	Party Game,Reading	Trollslate
+org.toolforge.como	663	org.toolforge.como_663.apk	d86d1590fdbb50c68e0dc3870c872a9abfa6017953bafa0f9f70bbc4a32b8c22	22.6	x86_64	24	game	Educational Game,Science & Education	Como
+ru.lksh.beret	21	ru.lksh.beret_21.apk	11a8667186da9498f8e7bb1ccdc69a67393a473ae0d1499c6eb5c2e82c951ea3	9.6	x86_64	21	game	Word Game	The Hat
+se.voxelmanip.tensy	2	se.voxelmanip.tensy_2.apk	a0c63c3d20f02fac72bbc19dda24d16b9f6ba2a2f686a87885cd0e5f195d9bc3	2.7	arm64-v8a,armeabi-v7a,x86_64	21	game	Puzzle Game	Tensy
+acidburn.stims	7	acidburn.stims_7.apk	f10e12549a864663c38a50969ccc8ab1f40931e12b540b956d71b8c5b9b271c0	3.0	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	System	Stims
+app.soundtree	10028	app.soundtree_10028.apk	1fd04a065c7bc5a133b01004870a2a985cafdda93b87d7624f9365dbee646b6f	7.3	-	28	app	Recorder	SoundTree Recorder
+app.umerfarooq.websocketcam	7	app.umerfarooq.websocketcam_7.apk	dc0034aac00aff361f99c1c3553fc62ea3676a50478959415187784535d94743	16.9	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	Camera	Websocket CAM
+ca.littlesvr.everyonestimetable	5	ca.littlesvr.everyonestimetable_5.apk	22f89723dffacf52faae5a58f41c57273c86de6babf1bdc568a124b481443c64	0.7	-	10	app	Calendar & Agenda	Everyone's Timetable
+com.agatamessina.quandointv	7	com.agatamessina.quandointv_7.apk	aceb1e950c9984af95ce720d3ccba2df6da5ee4b28eccfdd8de516eb7def4b5b	6.6	-	24	app	Internet,Multimedia	QuandoInTV
+com.bnyro.contacts	36	com.bnyro.contacts_36.apk	da6aa7929fcae25b41ed0e93c8aa2f02d4717855fab590f4d101b611154805f8	4.3	arm64-v8a,armeabi-v7a,x86,x86_64	23	app	System	Connect You
+com.denytheflowerpot.scrunch	3	com.denytheflowerpot.scrunch_3.apk	faf3b8a918bf7a465925d7765be31ddb149c96e2ca9d3c540be25469a065e03e	2.1	-	28	app	System	Scrunch
+com.dimowner.audiorecorder	953	com.dimowner.audiorecorder_953.apk	44ea7d12ac1048d32c9c87f79d7144b7dd2cd031f5ca587d311a4f4463a85bca	4.6	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Multimedia,Recorder	Audio Recorder
+com.emilioaugust.copypus	9	com.emilioaugust.copypus_9.apk	117cd5f337b4e65fbe34b741d4302da06ff32930d22019ea74c2e141e10bde0e	10.9	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Clipboard	Copypus
+com.example.trigger	408	com.example.trigger_408.apk	9c336bd133db0743ac065b20a358a5df42a9591c39a15a7977e657c0326b35e2	10.6	arm64-v8a,armeabi-v7a,x86,x86_64	21	app	Internet,Security	Trigger
+com.foss.aihub	14	com.foss.aihub_14.apk	f270b5dc2e2f82199ae50bec58e90ba8153b1588981bc336a3a406b85e9c55c3	2.9	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	AI Chat	AI Hub
+com.github.vgaj.proxy	1	com.github.vgaj.proxy_1.apk	a87e465f5d2796e639efe776051b2a4379cb50566c7e19c1fb2df340e5e14559	4.5	-	24	app	VPN & Proxy	Proxy Exit
+com.github.webierta.call_counter	5	com.github.webierta.call_counter_5.apk	164c7744326f8f35ead3019591730934ea9bf900302e4a293edc4bb19e6c9f74	20.0	arm64-v8a,armeabi-v7a,x86_64	22	app	Phone & SMS	Call Counter
+com.grappim.wallosmobile.fdroid	9	com.grappim.wallosmobile.fdroid_9.apk	cb9ca4d27eab0649e371d1b049efcdb231296486c36c9dff118bffe4e8e5476f	8.5	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	Finance Manager	WallosMobile
+com.imi.smartedge.sidebar.panel	17	com.imi.smartedge.sidebar.panel_17.apk	0568ab4a2cd54cb01ef1e983368298795fc2f44422fd9bb4ee9b0e8227176751	2.8	-	26	app	System	Smart Edge: Sidebar & Gestures
+com.iskrembilen.quasseldroid	1401	com.iskrembilen.quasseldroid_1401.apk	d57d2dcb121ae9b04ae820cce04c65d602c53451f5f90958c54eae515e8e3530	3.6	-	23	app	Internet,Messaging	Quasseldroid
+com.jayc180.rhythmengine	106	com.jayc180.rhythmengine_106.apk	1894de493ea5dc10becbf26d05f9a8eb74e61414d099920736ca6a0921713d6b	20.0	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Music Practice Tool	Prog Metronome
+com.juliencardoux.openwol	4	com.juliencardoux.openwol_4.apk	3e293a29de3355897654483652774f421c79e2bcbb8fecf3b10f9cd05e050870	2.6	arm64-v8a,armeabi-v7a,x86,x86_64	21	app	Connectivity,System	OpenWOL
+com.kaz.midnight	4	com.kaz.midnight_4.apk	b02b37fb45134f4a47b9ee714f0abca02c9bf2abe93e120db02e69aa8047b066	5.2	-	26	app	Writing	Midnight
+com.kidozh.discuzhub.fdroid	48	com.kidozh.discuzhub.fdroid_48.apk	09db39c281fb47a44751600fce60039c0c476467af4e80cefe3543918cc0dcbc	13.3	-	24	app	Forum,Internet	Discuz Hub
+com.logseq.app	90	com.logseq.app_90.apk	9cb9834d1da46447dc69f9517fb9cbcad06d5f67852c0a217274d40f862d7be1	34.5	arm64-v8a,armeabi-v7a,x86,x86_64	22	app	Note,Task,Writing	Logseq
+com.luk.timetable2	28	com.luk.timetable2_28.apk	3f1e947fa80f2b9a73ffe13f8cbe714c8fbf4af2c03f2e01443114ba4290a40b	2.9	-	9	app	Science & Education	TimeTable
+com.matrix.synapse.manager	11	com.matrix.synapse.manager_11.apk	7b0da6a4e4f84d08bef7a03e11a76279f23d92e8dd6fe0cd8fec0e116d776587	3.0	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Internet	Matrix Synapse Manager
+com.myfinancemate	3	com.myfinancemate_3.apk	01c6718e4ac9fbeee9adfee3a0126958c70c36cb5eda1bb83f1d1c054c5a5322	20.2	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Finance Manager	MyFinanceMate
+com.nfcarchiver.banana_split	93	com.nfcarchiver.banana_split_93.apk	46d628e7e1e6a1a1597ea4157fbc1f65e88afeb0d0ef31c9375cc893b8630d43	12.3	x86_64	24	app	System,Text Encryption	Banana Split
+com.nononsenseapps.wanidoku	7	com.nononsenseapps.wanidoku_7.apk	81f9c16d632669edfad12c4f35ce7178b1ef5dfaccc13c3b1a66bfd0351aaf56	2.1	-	24	app	Science & Education	WaniDoku
+com.sasas991.wolpanel	3	com.sasas991.wolpanel_3.apk	8a5eb38eb3364dcc65462c05f55bb242fb1c864bed9888cfd08c9f1e8c8e1850	1.4	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	Connectivity,System	Wol Panel
+com.schwegelbin.openbible	49	com.schwegelbin.openbible_49.apk	83659218e87d3a03bd917387aeac178655927eb3d7cf9a610e0f8b91552e04b8	1.7	arm64-v8a,armeabi-v7a,x86,x86_64	27	app	Internet,Reading,Religion	OpenBible
+com.simonramstedt.yoke	4	com.simonramstedt.yoke_4.apk	caea3543533401f196be7f3ff9d3976dd82f1af2efcaafaf0418e60c42db7085	0.0	-	21	app	Connectivity	Yoke
+com.thomaskuenneth.tkweek	24401	com.thomaskuenneth.tkweek_24401.apk	457beeec5f0c8f406128a03341f4245d8009fb33787363d485de110bd6d543dd	4.8	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	Calendar & Agenda	TKWeek
+com.u2fa.secur	5	com.u2fa.secur_5.apk	40da087c9a4fbec8072a246a8cf2c1c79757aa7c1396a606492373d2a4ce4c6e	21.1	arm64-v8a,armeabi-v7a,x86_64	19	app	Password & 2FA,Security	Secur: Cross-platform 2FA client
+com.utazukin.ichaival	49	com.utazukin.ichaival_49.apk	159b12f45eb51cbb1f428e0fbfb987eaa0a3b5d8e56490dd231c809193e31b8e	4.8	arm64-v8a,armeabi-v7a,x86,x86_64	21	app	Ebook Reader,Multimedia,Reading	Ichaival
+com.wbpxre150.shoppinglist	11	com.wbpxre150.shoppinglist_11.apk	3d2a3c284a1a07427512ff8fc883055944014a5268ec3679147de03652142cd7	5.0	-	24	app	Shopping List	ShoppingList
+com.wirelessalien.android.bhagavadgita	9	com.wirelessalien.android.bhagavadgita_9.apk	5ef91cc2380880abb35b8aae14ce6273187eefd10df58cf2430eb6798080262c	10.3	-	23	app	Reading,Religion	Bhagavad Gita
+de.grobox.appbundlereporter	2	de.grobox.appbundlereporter_2.apk	9b2e3a0c446c02b4ef60355680779abf38de3e275f8443ae884734344bd654fc	1.4	-	21	app	Development	App Bundle Reporter
+de.mw136.tonuino	30	de.mw136.tonuino_30.apk	4797ed8e54956c704e8f5d1c62207d8de746f60f8ac19df79e44b4b2e7be486f	2.4	-	21	app	Development,Science & Education	TonUINO NFC Tools
+dev.pranav.applock	251	dev.pranav.applock_251.apk	1cc169e34303ab749155bea025597f6474279a37614fb9cffcb6024685866566	2.3	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Security,System	App Lock
+fr.framagit.jeromeo.etagere	2	fr.framagit.jeromeo.etagere_2.apk	5e70832895fbd6935ffa18f5f35cea44521b4baaed57780fd748f3694a2c129d	2.1	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Reading	Étagère
+hev.sockstun	13	hev.sockstun_13.apk	1c94b689961ccf04b4ddefc9259af6242147313e8d7a3c392bb6250cbca86639	6.0	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	Connectivity,VPN & Proxy	SocksTun
+hidden.protectedwp.safespace	97	hidden.protectedwp.safespace_97.apk	9c437523dbc6779fefb41846b2b5433b7c84385119829d0f3bf269c9f1188a37	3.5	-	30	app	Security,System	HiddenProtectedWorkProfile
+io.bloco.snowflake	89	io.bloco.snowflake_89.apk	96299640e80dd6e95b08feb5f29a5ae9b05fe522ba3e1541f366224787aec3fa	30.6	x86_64	26	app	Connectivity,Internet	Snowflake Volunteer
+io.github.barqallayl.burkan	43	io.github.barqallayl.burkan_43.apk	ea067081ec4e8b06efcfa327dde85a330ac73ebce63846bcc65c97a80fbf3c0c	7.8	x86_64	33	app	System	Burkan
+io.gitlab.selosh.gametrader	1	io.gitlab.selosh.gametrader_1.apk	b9fd3873a6738c478860e30a5aa4a4f384570454e43be7ebaa66f4e3a7f29662	22.4	arm64-v8a,armeabi-v7a,x86_64	19	app	Game Helper,Internet	Game Trader
+kiwi.root.an2linuxclient	19	kiwi.root.an2linuxclient_19.apk	4a2490d86ff0b65cf00001b5fef56fc4d22032f1036e1de3920c85fcf4c60fd4	2.8	-	18	app	Connectivity,Notification	AN2Linux
+net.basov.lws.qr.fdroid	50100	net.basov.lws.qr.fdroid_50100.apk	e5745da42d8697ca583162caec4c3fcdff37932e732e9be7fc8ce926866868d9	0.0	-	16	app	Connectivity	[lWS.QR] lightweight Web Server QR code
+net.damschen.swatchit	15	net.damschen.swatchit_15.apk	30f6e07f4d1027ed83a23fc94a31c6e24bdbe33a73c23f07ff6a3a235d5557f5	16.2	arm64-v8a,armeabi-v7a,x86,x86_64	24	app	Inventory	SwatchIt
+net.viggers.zade.wallpaper	24	net.viggers.zade.wallpaper_24.apk	e7009d45dfab9ec1b5c658fa04ef7bc1a3f069e9780681a9dc986bf3ebc2a740	2.0	-	27	app	Wallpaper	Zade's wallpaper
+off.kys.backtalk	41	off.kys.backtalk_41.apk	9b95773bc80f358abe7c11ad9f96d40d4f01d43e92864a41e2971f16f32158da	5.4	arm64-v8a,armeabi-v7a,x86,x86_64	23	app	Note,Writing	Backtalk
+org.emunix.unipatcher	190000	org.emunix.unipatcher_190000.apk	12b83efacee7c522ac583e0894d1a2108bedb10e85a57d525784abc8b6956e89	8.3	arm64-v8a,armeabi-v7a,x86_64	24	app	Game Helper	UniPatcher
+org.projectmaxs.module.phonestateread	2000506627	org.projectmaxs.module.phonestateread_2000506627.apk	c01cac7db4d26b38a816377f9579e8b0c907deb1dae62ef7ee7d8adba6213034	0.1	-	19	app	System	MAXS Module PhonestateRead
+org.thayyil.spring.launcher	114	org.thayyil.spring.launcher_114.apk	96550755f275df6bc2bdbb60f1014d5a7c11825fcb0dda2737b87de432bbb47e	5.7	arm64-v8a,armeabi-v7a,x86,x86_64	29	app	Launcher,System	Fairphone Moments
+org.wbftw.weil.sos_flashlight	10003	org.wbftw.weil.sos_flashlight_10003.apk	acd2d233e12f2159714aa7b08a20086e37afdb7ed7de9de4ad38f90776bd84c4	10.0	arm64-v8a,armeabi-v7a,x86,x86_64	23	app	Flashlight,Messaging	SOS Flashlight: Advanced Morse Code Tool
+org.zephyrsoft.trackworktime	72	org.zephyrsoft.trackworktime_72.apk	e70ae4a5dff464df9276e22bcad2bce7ab7fa238530c1ba76964ed4954379b1f	8.6	-	23	app	Time Tracker	Track Work Time
+player.efis.pfd.ink	113	player.efis.pfd.ink_113.apk	5e7d4f490ed1190aa56c06c13e626ca257af93b592d091575186192ece1bc0f7	13.7	-	29	app	Navigation	Kwik EFIS (E-Ink)
+saschpe.poker	170127	saschpe.poker_170127.apk	81f742d04d93c3861482fe04d71f8cc1dec841a94fd75b6bdaa56fc90856fefb	1.8	-	17	app	System	Planning Poker
+seamain.org.typhoonEye	204	seamain.org.typhoonEye_204.apk	f64ff74b8d9ed3918383f5a30b149d50c287394300b15447b484519dc7eb40f4	10.2	x86_64	29	app	Navigation,Weather	TyphoonEye
+v4lpt.vpt.f003.gdp	105	v4lpt.vpt.f003.gdp_105.apk	1a5863e07cd747746070b71b4bd26dddadc806f8d23e7d6833e4be31f36a569c	5.2	-	24	app	Multimedia,Science & Education,Timer	Valentin's PowerTools #003 - Gesture Drawing Pract
+vadimerenkov.aucards	26	vadimerenkov.aucards_26.apk	b7e069d076a3e0a33db2aa64064411fc7f0df71bab01f7dd6dc9360545fee33e	3.9	arm64-v8a,armeabi-v7a,x86,x86_64	26	app	Text to Speech	Aucards
+vibro.navigator.foss	1000002	vibro.navigator.foss_1000002.apk	f3fd0b6bb4432fe9b8617d6f0207d0f38ef21778877df88de2d6a3b048618b8f	1.7	-	23	app	Navigation	ViBRo Navigator
+za.co.lukestonehm.logicaldefence	25	za.co.lukestonehm.logicaldefence_25.apk	6f7a6af0fe4a333acdcf0271e46bb739276b3b9fc677df50e05f0a2175b81a48	21.0	arm64-v8a,armeabi-v7a,x86_64	21	app	Reading	Logical Defense

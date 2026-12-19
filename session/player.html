@@ -1,0 +1,184 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>apk-stream</title>
+<style>
+  :root { color-scheme: dark; }
+  body { margin: 0; background: #0d0f12; color: #9aa3ad; font: 13px/1.4 system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px; }
+  /* as big as fits, either way up: --ar is the window's width / height */
+  #screen { --ar: 0.45; width: min(calc(100vw - 24px), calc((100vh - 130px) * var(--ar)));
+            aspect-ratio: var(--ar); background: #000; border-radius: 18px; touch-action: none; }
+  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  button { background: #1b1f24; color: #dde3ea; border: 1px solid #2c333b; border-radius: 6px;
+           padding: 5px 12px; font: inherit; cursor: pointer; }
+  button:disabled { opacity: 0.4; cursor: default; }
+  button[aria-pressed="true"] { background: #dde3ea; color: #0d0f12; border-color: #dde3ea; }
+  #out { font-variant-numeric: tabular-nums; max-width: 640px; text-align: center; }
+</style>
+</head>
+<body>
+<canvas id="screen"></canvas>
+<div class="bar">
+  <button id="back">Back</button>
+  <button id="rotate" title="Turn the phone">Rotate</button>
+  <button id="night" aria-pressed="false" title="Dark mode">Dark mode</button>
+  <button id="measure" hidden>Measure latency</button>
+  <span id="stats">connecting…</span>
+</div>
+<div id="out"></div>
+<script>
+const token = new URLSearchParams(location.search).get('t') || '';
+const canvas = document.getElementById('screen');
+const ctx = canvas.getContext('2d');
+const probe = new OffscreenCanvas(1, 1).getContext('2d', { willReadFrequently: true });
+const stats = document.getElementById('stats');
+const out = document.getElementById('out');
+
+let W = 540, H = 1200, decoder = null, configured = false, seq = 0, night = false;
+let frames = 0, bytes = 0, decodeMsSum = 0, lastRate = performance.now();
+let brightWaiters = [];  // [{want: bool, resolve}]
+const pingWaiters = new Map();
+
+const ws = new WebSocket(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}/ws?t=${encodeURIComponent(token)}`);
+ws.binaryType = 'arraybuffer';
+
+function codecFromSps(bytes) {
+  // find the SPS NAL (type 7) and read profile, constraints, level
+  for (let i = 0; i + 7 < bytes.length; i++) {
+    if (bytes[i] === 0 && bytes[i + 1] === 0 && bytes[i + 2] === 1 && (bytes[i + 3] & 0x1f) === 7) {
+      const hex = b => b.toString(16).padStart(2, '0');
+      return `avc1.${hex(bytes[i + 4])}${hex(bytes[i + 5])}${hex(bytes[i + 6])}`;
+    }
+  }
+  return null;
+}
+
+function onFrame(frame) {
+  const t = performance.now();
+  ctx.drawImage(frame, 0, 0, canvas.width, canvas.height);
+  if (brightWaiters.length) {
+    probe.drawImage(frame, frame.displayWidth / 2, frame.displayHeight / 2, 1, 1, 0, 0, 1, 1);
+    const [r, g, b] = probe.getImageData(0, 0, 1, 1).data;
+    const bright = (r + g + b) / 3 > 128;
+    brightWaiters = brightWaiters.filter(w => (w.want === bright ? (w.resolve(t), false) : true));
+  }
+  frame.close();
+  frames++;
+}
+
+// The window changed size (the app turned to landscape, or back): a new stream
+// follows, starting with a keyframe, so drop the old decoder with whatever it
+// still holds. A front door framing this page reshapes its phone to match.
+function setSize(w, h) {
+  if (decoder && decoder.state !== 'closed') decoder.close();
+  configured = false;
+  if (w === W && h === H && canvas.width === W) return;
+  W = w; H = h; canvas.width = W; canvas.height = H;
+  canvas.style.setProperty('--ar', W / H);
+  if (parent !== window) parent.postMessage({ apkStream: 'size', w: W, h: H }, '*');
+}
+
+ws.onmessage = ev => {
+  if (typeof ev.data === 'string') {
+    const msg = JSON.parse(ev.data);
+    if (msg.t === 'hello' || msg.t === 'size') setSize(msg.w, msg.h);
+    if (msg.t === 'size') { rotateBtn.disabled = msg.locked;
+                            rotateBtn.title = msg.locked ? 'This app holds its orientation' : 'Turn the phone'; }
+    if (msg.t === 'night') { night = msg.on; nightBtn.setAttribute('aria-pressed', night); }
+    if (msg.t === 'pong') { const r = pingWaiters.get(msg.c); if (r) { pingWaiters.delete(msg.c); r(performance.now() - msg.c); } }
+    return;
+  }
+  const buf = new Uint8Array(ev.data);
+  const key = (buf[0] & 1) === 1;
+  const payload = buf.subarray(9);
+  bytes += buf.length;
+  if (!configured) {
+    if (!key) return;
+    const codec = codecFromSps(payload);
+    if (!codec) return;
+    // On a decode error the decoder closes; start over at the next keyframe.
+    decoder = new VideoDecoder({ output: onFrame, error: e => { console.warn('decoder error, resyncing:', e.message); configured = false; } });
+    decoder.configure({ codec, optimizeForLatency: true });
+    configured = true;
+  }
+  if (decoder.state !== 'configured') { configured = false; return; }
+  decoder.decode(new EncodedVideoChunk({ type: key ? 'key' : 'delta', timestamp: (seq++) * 33333, data: payload }));
+};
+ws.onclose = () => { stats.textContent = 'disconnected'; };
+
+setInterval(() => {
+  const now = performance.now(), dt = (now - lastRate) / 1000;
+  if (ws.readyState === 1)
+    stats.textContent = `${(frames / dt).toFixed(0)} fps · ${(bytes * 8 / dt / 1e6).toFixed(2)} Mbit/s`;
+  frames = 0; bytes = 0; lastRate = now;
+}, 1000);
+
+// input
+const send = m => ws.readyState === 1 && ws.send(JSON.stringify(m));
+const toDevice = e => {
+  const r = canvas.getBoundingClientRect();
+  return { x: Math.round((e.clientX - r.left) / r.width * W), y: Math.round((e.clientY - r.top) / r.height * H) };
+};
+let down = false, lastMove = 0;
+canvas.addEventListener('pointerdown', e => { down = true; canvas.setPointerCapture(e.pointerId); send({ t: 'down', ...toDevice(e) }); });
+canvas.addEventListener('pointermove', e => {
+  if (!down || performance.now() - lastMove < 16) return;
+  lastMove = performance.now(); send({ t: 'move', ...toDevice(e) });
+});
+const up = e => { if (down) { down = false; send({ t: 'up', ...toDevice(e) }); } };
+canvas.addEventListener('pointerup', up);
+canvas.addEventListener('pointercancel', up);
+document.getElementById('back').onclick = () => send({ t: 'key', k: 'BACK' });
+const rotateBtn = document.getElementById('rotate');
+rotateBtn.onclick = () => send({ t: 'rotate' });
+const nightBtn = document.getElementById('night');
+nightBtn.onclick = () => send({ t: 'night', on: !night });
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') send({ t: 'key', k: 'BACK' });
+  else if (e.key === 'Backspace') send({ t: 'key', k: 'DEL' });
+  else if (e.key === 'Enter') send({ t: 'key', k: 'ENTER' });
+  else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) send({ t: 'text', s: e.key });
+});
+
+// latency: needs the probe app (black, white while touched). It taps the
+// middle of the screen 20 times, so only with &probe=1 in the URL.
+if (new URLSearchParams(location.search).get('probe') === '1') document.getElementById('measure').hidden = false;
+const sleep = ms => new Promise(r => setTimeout(r, ms));
+const waitBright = (want, ms = 3000) => Promise.race([
+  new Promise(resolve => brightWaiters.push({ want, resolve })),
+  sleep(ms).then(() => null)]);
+const ping = () => new Promise(resolve => { const c = performance.now(); pingWaiters.set(c, resolve); send({ t: 'ping', c }); });
+const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
+
+document.getElementById('measure').onclick = async () => {
+  out.textContent = 'measuring…';
+  const pings = [];
+  for (let i = 0; i < 10; i++) { pings.push(await ping()); await sleep(50); }
+  const touch = [];
+  const cx = Math.round(W / 2), cy = Math.round(H / 2);
+  for (let i = 0; i < 20; i++) {
+    const t0 = performance.now();
+    const seen = waitBright(true);
+    send({ t: 'down', x: cx, y: cy });
+    const t1 = await seen;
+    if (t1 !== null) touch.push(t1 - t0);
+    const dark = waitBright(false);
+    send({ t: 'up', x: cx, y: cy });
+    await dark;
+    await sleep(150 + Math.random() * 200);
+    out.textContent = `measuring… ${i + 1}/20`;
+  }
+  const f = v => v.toFixed(0);
+  const result = { ping_ms: { median: pct(pings, 0.5), p90: pct(pings, 0.9) },
+                   touch_to_frame_ms: { median: pct(touch, 0.5), p90: pct(touch, 0.9), min: Math.min(...touch), n: touch.length } };
+  window.latencyResult = result;
+  out.textContent = `network round trip ${f(result.ping_ms.median)} ms (p90 ${f(result.ping_ms.p90)}) · ` +
+    `touch → decoded frame ${f(result.touch_to_frame_ms.median)} ms (p90 ${f(result.touch_to_frame_ms.p90)}, ` +
+    `min ${f(result.touch_to_frame_ms.min)}, n=${touch.length})`;
+};
+</script>
+</body>
+</html>

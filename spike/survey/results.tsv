@@ -1,0 +1,91 @@
+package	kind	native	exit	verdict	first_frame_s	screen	gms	webview	landscape	reason
+acidburn.stims	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	3.8	dominant=0.937 colours=437				
+app.soundtree	app	-	124	runs	3.0	dominant=0.813 colours=362				
+app.umerfarooq.websocketcam	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.4	dominant=0.870 colours=193				
+ca.littlesvr.everyonestimetable	app	-	124	runs	1.7	dominant=0.855 colours=222				
+ch.tichu.counter	game	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.6	dominant=0.638 colours=349				
+com.agatamessina.quandointv	app	-	124	runs	1.9	dominant=0.762 colours=403				
+com.bagaturchess	game	-	124	runs	1.8	dominant=0.577 colours=339				
+com.bnyro.contacts	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.3	dominant=0.879 colours=233				
+com.bombfork.opensecretsanta	game	-	124	runs	1.9	dominant=0.415 colours=1268		webview		
+com.denytheflowerpot.scrunch	app	-	124	runs	1.9	dominant=0.495 colours=222				
+com.dimowner.audiorecorder	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.9	dominant=0.960 colours=312				
+com.emilioaugust.copypus	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.9	dominant=0.905 colours=136				
+com.example.trigger	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.0	dominant=0.819 colours=257				
+com.foss.aihub	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.0	dominant=0.819 colours=495				
+com.github.vgaj.proxy	app	-	124	runs	1.9	dominant=0.796 colours=118				
+com.github.webierta.call_counter	app	arm64-v8a,armeabi-v7a,x86_64	124	runs	1.5	dominant=0.897 colours=276				
+com.grappim.wallosmobile.fdroid	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	3.5	dominant=0.924 colours=430				
+com.imi.smartedge.sidebar.panel	app	-	124	runs	1.8	dominant=0.527 colours=1591				
+com.iskrembilen.quasseldroid	app	-	124	runs	1.9	dominant=0.862 colours=331				
+com.jayc180.rhythmengine	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.0	dominant=0.564 colours=215				
+com.jeffliu.balancetheball	game	-	124	runs	1.5	dominant=0.845 colours=131				
+com.juliencardoux.openwol	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.1	dominant=0.893 colours=228				
+com.kaeruct.gotosleep	game	-	124	runs	1.7	dominant=0.291 colours=1218		webview		
+com.kaz.midnight	app	-	124	runs	2.0	dominant=0.909 colours=214				
+com.kidozh.discuzhub.fdroid	app	-	124	runs	3.8	dominant=0.843 colours=455				
+com.logseq.app	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	3.0	dominant=0.595 colours=972		webview		
+com.luk.timetable2	app	-	124	runs	1.7	dominant=0.933 colours=33				
+com.matrix.synapse.manager	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.9	dominant=0.905 colours=201				
+com.myfinancemate	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.8	dominant=0.445 colours=537				
+com.nfcarchiver.banana_split	app	x86_64	1	crash						SIGSEGV in libgallium-25.0.7-2+deb13u1.so (called from libflutter.so)
+com.nononsenseapps.wanidoku	app	-	124	runs	1.5	dominant=0.891 colours=351				
+com.quaap.fishberserker	game	-	124	runs	3.6	dominant=0.923 colours=199				
+com.sasas991.wolpanel	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	3.8	dominant=0.978 colours=215				
+com.schwegelbin.openbible	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.4	dominant=0.985 colours=201				
+com.sidhant.goose	game	x86_64	1	crash					landscape	SIGSEGV in libgallium-25.0.7-2+deb13u1.so (called from libflutter.so)
+com.sidhant.learnmath	game	x86_64	1	crash						SIGSEGV in libgallium-25.0.7-2+deb13u1.so (called from libflutter.so)
+com.sidhant.mahjong	game	x86_64	1	crash						SIGSEGV in libgallium-25.0.7-2+deb13u1.so (called from libflutter.so)
+com.simonramstedt.yoke	app	-	1	crash						java.lang.NullPointerException: Attempt to invoke interface method 'void android.net.connectivity.android.net.nsd.INsdServiceConnector.discoverServices(int, and
+com.tacticmaster	game	-	124	runs	2.3	dominant=0.524 colours=859				
+com.thomaskuenneth.tkweek	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.7	dominant=0.956 colours=421				
+com.u2fa.secur	app	arm64-v8a,armeabi-v7a,x86_64	124	runs	1.5	dominant=0.981 colours=223				
+com.utazukin.ichaival	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.6	dominant=0.927 colours=99				
+com.wbpxre150.shoppinglist	app	-	124	runs	1.5	dominant=0.910 colours=98				
+com.wirelessalien.android.bhagavadgita	app	-	124	runs	1.8	dominant=0.495 colours=3797				
+de.grobox.appbundlereporter	app	-	124	runs	1.5	dominant=0.918 colours=224				
+de.mw136.tonuino	app	-	124	runs	1.5	dominant=0.833 colours=455				
+dev.corruptedark.openchaoschess	game	-	124	runs	1.5	dominant=0.777 colours=552				
+dev.lorsupra.tabi	game	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.4	dominant=0.082 colours=1006				
+dev.pranav.applock	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.5	dominant=0.926 colours=403				
+dev.serwin.AnarchRE	game	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.4	dominant=0.848 colours=161				
+eu.quelltext.counting	game	-	124	runs	1.6	dominant=0.830 colours=498		webview		
+eu.quelltext.memory	game	-	124	runs	1.6	dominant=0.691 colours=2515		webview		
+eu.veldsoft.colors.overflow	game	-	124	runs	1.5	dominant=0.018 colours=1083		webview		
+eu.veldsoft.vitosha.blackjack	game	-	124	runs	3.6	dominant=0.860 colours=469		webview		
+eve.game.tracker	game	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	3.5	dominant=0.391 colours=616				
+fr.framagit.jeromeo.etagere	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.9	dominant=0.913 colours=400				
+fr.pierre.chiffreslettres	game	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.7	dominant=0.861 colours=637				
+hev.sockstun	app	arm64-v8a,armeabi-v7a,x86,x86_64	1	crash						android.content.ActivityNotFoundException: Unable to find explicit activity class {com.android.vpndialogs/com.android.vpndialogs.ConfirmDialog}; have you declar
+hidden.protectedwp.safespace	app	-	1	crash						java.lang.NullPointerException: Attempt to get length of null array
+io.bloco.snowflake	app	x86_64	124	runs	1.7	dominant=0.578 colours=886				
+io.github.acidefluorhydrique.carrot	game	-	124	runs	1.7	dominant=0.238 colours=1334				
+io.github.barqallayl.burkan	app	x86_64	124	runs	1.6	dominant=0.727 colours=607				
+io.github.patrickric.connectfourstudio	game	-	124	runs	3.8	dominant=0.257 colours=4217				
+io.github.vipaol.mobapp.game	game	-	124	runs	1.3	dominant=0.974 colours=171				
+io.gitlab.selosh.gametrader	app	arm64-v8a,armeabi-v7a,x86_64	3	anr				webview		main thread stuck in android.media.ImageReader.acquireNextSurfaceImage
+kiwi.root.an2linuxclient	app	-	124	runs	1.7	dominant=0.732 colours=273				
+net.basov.lws.qr.fdroid	app	-	124	runs	1.7	dominant=0.694 colours=1061		webview		
+net.damschen.swatchit	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	2.3	dominant=0.916 colours=94				
+net.viggers.zade.wallpaper	app	-	124	runs	1.5	dominant=0.817 colours=344				
+off.kys.backtalk	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	3.8	dominant=0.664 colours=259				
+org.asafonov.blockbuster	game	-	124	runs	1.5	dominant=0.786 colours=321		webview		
+org.emunix.unipatcher	app	arm64-v8a,armeabi-v7a,x86_64	124	runs	1.7	dominant=0.757 colours=300				
+org.kirkezz.rttt	game	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.5	dominant=0.810 colours=233				
+org.mattvchandler.a2050	game	arm64-v8a,armeabi-v7a,x86,x86_64	3	anr						main thread stuck in org.mattvchandler.a2050.MainActivity.onCreate
+org.playhex.twa	game	-	124	runs	1.6	dominant=0.477 colours=1046		webview		
+org.projectmaxs.module.phonestateread	app	-	2	no-start						no launcher activity: nothing to start
+org.scotthamilton.trollslate	game	-	124	runs	1.5	dominant=0.718 colours=274				
+org.thayyil.spring.launcher	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.7	dominant=0.768 colours=454				
+org.toolforge.como	game	x86_64	1	crash						SIGSEGV in libgallium-25.0.7-2+deb13u1.so
+org.wbftw.weil.sos_flashlight	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.7	dominant=0.986 colours=149				
+org.zephyrsoft.trackworktime	app	-	124	runs	1.6	dominant=0.439 colours=322				
+player.efis.pfd.ink	app	-	124	runs	3.2	dominant=0.834 colours=453				
+ru.lksh.beret	game	x86_64	3	anr						main thread stuck in io.sentry.android.ndk.SentryNdk.init
+saschpe.poker	app	-	124	runs	1.6	dominant=0.553 colours=328				
+se.voxelmanip.tensy	game	arm64-v8a,armeabi-v7a,x86_64	124	runs	1.4	dominant=0.821 colours=96			landscape	
+seamain.org.typhoonEye	app	x86_64	124	runs	1.6	dominant=0.439 colours=1162				
+v4lpt.vpt.f003.gdp	app	-	124	runs	1.6	dominant=0.648 colours=774				
+vadimerenkov.aucards	app	arm64-v8a,armeabi-v7a,x86,x86_64	124	runs	1.7	dominant=0.826 colours=217				
+vibro.navigator.foss	app	-	124	runs	1.6	dominant=0.758 colours=451				
+za.co.lukestonehm.logicaldefence	app	arm64-v8a,armeabi-v7a,x86_64	124	runs	3.7	dominant=0.663 colours=509				

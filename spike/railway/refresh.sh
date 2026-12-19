@@ -1,0 +1,88 @@
+#!/usr/bin/env bash
+# Puts session/'s files in the apk-stream-session checkpoint, so the phones
+# the front door starts from then on run them. Boots a sandbox from
+# the checkpoint, copies the files over the old ones, saves the checkpoint
+# under the same name (which replaces it), then boots it once more to check
+# that the files came through. Everything else in the checkpoint stays: the
+# packages, apksim, app.apk, /app/samples.
+#
+# .github/workflows/checkpoint.yml runs it on every push to main that changes
+# session/, with a project token in RAILWAY_TOKEN. By hand it needs the
+# Railway CLI logged in.
+#
+# Files only: a change to the packages in session/Dockerfile still needs
+# setup.sh's apt line run in the checkpoint, and setup.sh rebuilds it whole.
+#
+# The front door destroys every sandbox in the environment when it starts
+# (SWEEP_ON_START), so a push that changes frontdoor/ as well can take this
+# sandbox away mid-copy. Nothing is saved then, and the whole thing runs
+# again a minute later, after the sweep.
+set -euo pipefail
+cd "$(dirname "$0")/../.."
+PROJECT=${RAILWAY_PROJECT:-c10f0f4e-758b-45ff-b493-8bd29fa8ff36}
+ENVIRONMENT=${RAILWAY_ENVIRONMENT:-production}
+CHECKPOINT=${CHECKPOINT:-apk-stream-session}
+
+if [ "${1:-}" != once ]; then
+  for try in 1 2 3; do
+    bash "$0" once && exit 0
+    [ "$try" = 3 ] || { echo "refresh: try $try failed, again in 60 s"; sleep 60; }
+  done
+  echo "refresh: gave up; the checkpoint is as it was before the last good run"
+  exit 1
+fi
+
+# Where each file sits in the sandbox, relative to /. checkpoint-commit says
+# which commit the checkpoint holds.
+stage=$(mktemp -d)
+boxes=()
+cleanup() {
+  for id in "${boxes[@]}"; do
+    railway sandbox destroy --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null >/dev/null 2>&1 || true
+  done
+  rm -rf "$stage"
+}
+trap cleanup EXIT
+mkdir -p "$stage/app" "$stage/root"
+cp session/profile.json session/server.py session/player.html session/start.sh "$stage/app/"
+cp spike/railway/restart.sh spike/railway/cpu.sh "$stage/root/"
+git rev-parse HEAD > "$stage/app/checkpoint-commit"
+files=(app/profile.json app/server.py app/player.html app/start.sh app/checkpoint-commit
+       root/restart.sh root/cpu.sh)
+want=$(cd "$stage" && sha256sum "${files[@]}")
+
+# Flags go before `--`: after it they are part of the command.
+x() { local id=$1; shift; railway sandbox exec --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" --timeout 300 -- "$@"; }
+
+# Sets $id, and not through $(boot): a subshell would lose the boxes+=.
+boot() {
+  id=$(railway sandbox create --checkpoint "$CHECKPOINT" --idle-timeout-minutes 15 --json \
+         -p "$PROJECT" -e "$ENVIRONMENT" </dev/null |
+       python3 -c 'import json,sys; print(json.load(sys.stdin)["id"])')
+  boxes+=("$id")
+  local deadline=$((SECONDS + 120))
+  until x "$id" true </dev/null >/dev/null 2>&1; do
+    [ "$SECONDS" -lt "$deadline" ] || { echo "refresh: sandbox $id did not start" >&2; return 1; }
+    sleep 1
+  done
+}
+
+boot
+echo "refresh: copying $(git rev-parse --short HEAD) into sandbox $id"
+# Files named one by one, so the tar has no directory entries to change
+# /app's or /root's owner and mode.
+tar czf - -C "$stage" --owner=0 --group=0 "${files[@]}" | x "$id" 'tar xzf - -C /'
+[ "$(x "$id" "cd / && sha256sum ${files[*]}" </dev/null)" = "$want" ] ||
+  { echo "refresh: the files in sandbox $id don't match; not saving" >&2; exit 1; }
+railway sandbox checkpoint create "$CHECKPOINT" --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null
+railway sandbox destroy --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null >/dev/null 2>&1 || true
+
+# What a phone will see: a fresh boot of the checkpoint.
+boot
+got=$(x "$id" "cd / && sha256sum ${files[*]}" </dev/null)
+if [ "$got" != "$want" ]; then
+  echo "refresh: a fresh boot of $CHECKPOINT doesn't have the new files:" >&2
+  diff <(echo "$want") <(echo "$got") >&2 || true
+  exit 1
+fi
+echo "refresh: $CHECKPOINT holds $(git rev-parse --short HEAD); checked on a fresh boot"

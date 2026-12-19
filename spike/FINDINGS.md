@@ -1,0 +1,407 @@
+# What the spike found
+
+Measured 2026-12-19 on a Ryzen 9 5900X (12 cores, 24 threads), Android CLI
+1.1.17205650, apksim pack for Linux x86_64 (320 MB download, 705 MB on disk at
+`~/.android/cli/packs/<version>/apksim`). Single runs, not a benchmark suite.
+
+## apksim on Linux
+
+- Runs real APKs as one host process: the Compose template, deckard (release),
+  and a GL test app (`testapps/spin`). Idle 130–300 ms after launch.
+- Enable with `ANDROID_CLI_APKSIM=1`; run with
+  `android apksim -- APP.apk --headless --instance NAME`. Its own help text is
+  the best documentation: `android apksim -- help` and `-- help COMMAND`.
+- Needs x86_64 native libs in the APK on this machine. Every APK in `~/Work`
+  that was checked had them.
+- `--renderer software` covers Android's own UI drawing only. An app's own GL
+  calls go to the host's EGL: the RTX 3080 when it can reach it, Mesa llvmpipe
+  (CPU) otherwise.
+- glibc 2.17 is the newest symbol the pack needs, so any distro image works.
+
+## The control socket
+
+`~/.apksim/run/<instance>/control.sock`, a Unix socket. Send one text line per
+command; the reply is `OK <n>\n` and then exactly n bytes. One connection takes
+any number of commands. **It serves one connection at a time**: a second
+client waits until the first disconnects, so everything has to share one
+connection (`ctl.py`, `serve.py`).
+
+Commands that matter for streaming: `screenshot` (PNG, no other format, extra
+arguments ignored), `gpu` (counters; `latches` moves only when the app posts a
+frame, and the command costs ~0.04 ms), `input down|move|up X Y`,
+`input key BACK`, `input text "…"` (through the host IME, any Unicode),
+`display`, `resize W H`, `rotate`, `quit`.
+
+## Getting pictures out
+
+| Route | Result |
+|---|---|
+| `android apksim -- screenshot` per frame | ~430 ms each (CLI start-up), ~2 fps |
+| `screenshot` over one socket connection, 1080x2400 | 84 ms, 12 fps |
+| same, 540x1200 profile (`profiles/stream.json`) | 21 ms, 48 fps, ~15 KiB frames |
+| same, polling at 30 fps on a static screen | 68% of a core spent on grabs |
+| same, grab only when `gpu` latches change | ~6% of a core when idle |
+| same, busy GL game frames | 106 ms per grab, 9 fps, engine +140% CPU |
+| window on Xvfb + ffmpeg `x11grab` + x264 | full 30 fps, ffmpeg ~15% of a core, 2.1 Mbit/s |
+
+The screenshot route is fine for ordinary apps and falls over on games: busy
+PNGs are ~300 KB and slow to make. The window route holds 30 fps on anything
+and is the one that scales. `profiles/stream.json` is the phone profile at half
+the pixels and half the dpi, so layouts stay 411 dp wide.
+
+The stdlib prototype (`serve.py` + `player.html`, PNG frames as
+multipart/x-mixed-replace, input as POSTs) worked end to end in a browser:
+taps, drags, Back and text all landed, ~10 ms per input on localhost.
+
+## Cost per player
+
+Each session is its own no-GPU container (`container/`): Xvfb, the app in a
+window, ffmpeg recording 540x1200 at 30 fps to H.264. CPU is machine-wide from
+`/proc/stat` (the box idles at ~0.35 cores); `podman stats` under-reports.
+
+| Load | Sessions | CPU | RAM each | Stream |
+|---|---|---|---|---|
+| GL game-like app, capped 30 fps, llvmpipe | 1 | ~1.4 cores | ~385 MB | 30 fps, 2.1 Mbit/s |
+| same | 8 | 19.5 of 24 threads (~2.4 each) | ~385 MB | all 8 at 30 fps |
+| same, `LP_NUM_THREADS=2` | 8 | 18.8 of 24 threads | ~385 MB | all 8 at 30 fps |
+| deckard (ordinary app, mostly static) | 8 | ~0.7 cores total (~0.1 each) | ~350 MB | 0.85 Mbit/s |
+
+So this box holds about 8 heavy game sessions, or many dozens of ordinary-app
+sessions, where RAM (~350–400 MB each) becomes the limit first.
+
+At Railway's published rates ($20 per vCPU-month, $10 per GB-month for
+services; $40 per vCPU-month at full use for Sandboxes; $0.05 per GB egress),
+a heavy game session works out to roughly $0.05–0.15 per player-hour of
+compute plus ~$0.05 of egress at 2 Mbit/s. An ordinary app is about a cent of
+compute plus ~$0.02 of egress per hour.
+
+## Railway specifics
+
+- No GPU on Railway, so games render on the CPU (llvmpipe), as measured above.
+- No KVM needed: apksim is a plain process, which is why it fits at all.
+- Public networking is HTTP and TCP proxy only; UDP exists only on the private
+  network. WebRTC media wants UDP, so a stream over HTTP/WebSocket (or WebRTC
+  through a TURN relay on TCP) is the realistic route.
+- Sandboxes boot from a container image and take per-sandbox resources,
+  public domains, network isolation and idle timeouts: the shape of one
+  throwaway box per player. Each one is a microVM with its own kernel, and
+  apksim runs in it unchanged: see "A session in a Railway sandbox" below.
+
+## The session image and its latency
+
+`session/` is the deployable version: one Dockerfile (Debian, Xvfb, Mesa,
+ffmpeg, Python), the Android CLI installed by Google's own installer at build
+time and the apksim pack fetched then too (image 1.6 GB, nothing copied from
+this machine but the APK). `server.py` streams H.264 over a WebSocket, one
+encoded frame per message, decoded in the browser with WebCodecs; input and a
+ping go back over the same socket. A session is up 2 s after the container
+starts. Nothing in it is specific to any host: it needs x86_64, a few cores
+and one HTTP port.
+
+The test app's probe mode is black, white while touched. The page sends a
+touch and times it to the first decoded white frame:
+
+| Capture rate | Touch → decoded frame (median / p90 / min) |
+|---|---|
+| 30 fps | 39 / 48 / 17 ms |
+| 60 fps | 30 / 37 / 18 ms |
+
+Measured on localhost, so this is the pipeline's own delay: input into the
+app, its next frame, capture, x264, decode. A real network adds its round trip
+on top.
+
+## A session in a Railway sandbox
+
+Tried 2026-12-19 on a Pro workspace with Priority Boarding on,
+project `apk-stream`, region europe-west4. `railway/setup.sh` repeats the
+setup; the checkpoint `apk-stream-session` holds the result.
+
+**The machine.** A sandbox is a microVM (hostname `fvm-…`, virtio disk, `hvc`
+consoles) with its own kernel (6.18.60-railway), Ubuntu 26.04, an AMD EPYC
+9655P, 8 vCPU and 8 GB as the Pro default (a ceiling; billing is by use).
+No `/dev/kvm`, no `/dev/dri`, a seccomp filter on processes started by
+`exec`. apksim, Xvfb, llvmpipe and ffmpeg all ran unchanged: the strong
+isolation did not get in ART's way. A microVM per player is also the
+isolation COS-391 asks for.
+
+**Getting the session in, without a registry.** `exec` passes stdin
+through, so files go in as a tar stream. Setup times: create returns in
+1.2 s, `exec` works 1–3 s later; the apt packages take 40 s, the Android CLI
+and the apksim pack (320 MB from Google) 15 s, the APK and session files
+10 s; a checkpoint takes 3.7 s.
+
+**Cold start from the checkpoint** (what a new player waits for):
+
+| Step | Time after `create` |
+|---|---|
+| `create` returns | 1.2 s |
+| `exec` works | 2.9–3.1 s |
+| app's first frame (start.sh run straight away) | ~11 s |
+
+`start.sh` to first frame took 7.2 s on a fresh checkpoint boot against
+~2 s on the box where everything was installed: the disk comes up cold and
+the pack is read from it on first use. A checkpoint is the disk only, so the
+app cannot be saved already running.
+
+**Latency over a real network**, from this machine through Railway's edge
+(`x-railway-edge: lhr1`, London) to the sandbox in the Netherlands, measured
+with the page's probe in Chrome, 3 runs of 20 touches each:
+
+| Capture | WebSocket round trip | Touch → decoded frame (median / p90 / min) | Pipeline share |
+|---|---|---|---|
+| 30 fps | 71–72 ms | 120–125 / 133–144 / 97 ms | ~50 ms (localhost: 39) |
+| 60 fps | 71–73 ms | 109–113 / 122–125 / 95 ms | ~39 ms (localhost: 30) |
+
+ICMP to the edge was 63 ms. The pipeline's share (touch minus round trip) is
+~10 ms more than on the Ryzen at home: slower cores for llvmpipe and x264.
+
+**CPU and memory**, machine-wide inside the VM from `/proc/stat`:
+
+| Load | CPU | Stream |
+|---|---|---|
+| probe app, nobody watching | 0.05 cores | none |
+| probe app (ordinary, mostly static), watched | 0.42 cores | 30 fps, 0.04 Mbit/s |
+| GL load capped at 30 fps, watched | 2.0 cores (Ryzen: 1.4) | 31 fps, 2.15 Mbit/s |
+
+Memory in use was ~1.1 GB plus 0.65 GB of page cache on a checkpoint boot
+(2 GB of cache on the box where apt ran). Railway bills cache as memory.
+
+**Cost per player-hour** at sandbox rates ($0.000926 per vCPU-minute,
+$0.000463 per GB-minute, $0.05 per GB out), taking ~1.8 GB of memory:
+
+| Load | CPU | Memory | Egress | Total |
+|---|---|---|---|---|
+| ordinary app | $0.025 | $0.05 | ~$0.002 | ~$0.08 |
+| game-like GL load | $0.11 | $0.05 | $0.05 | ~$0.21 |
+
+Memory costs more than CPU for an ordinary app, because every player carries
+a whole VM's worth of OS and cache. A sleeping or destroyed sandbox is not
+billed. The Pro plan allows 100 sandboxes per environment (sleeping ones
+count), with no self-serve raise past that.
+
+## The front door
+
+`frontdoor/`: drop an APK on a page, get a phone running it. The
+server checks the upload (a zip with `AndroidManifest.xml` at its root,
+x86_64 libraries or none; `android analyze` gives the package name), starts
+a phone through one `start()` call, and the page embeds the session's player.
+A phone whose page stops polling for 90 s is stopped, and so is every phone
+when the front door shuts down. Two backends behind that call:
+
+| Backend | deckard (59 MB) from upload to a phone you can touch |
+|---|---|
+| podman on this machine | 2.2 s |
+| a Railway sandbox from the checkpoint | 34.4 s: boot 4.2 s, copy 23.9 s, app start 6.3 s |
+
+On Railway the copy dominates. It goes through `railway sandbox exec`'s stdin
+from this machine at about 9 Mbit/s; native libraries sit uncompressed in an
+APK, so gzip in transit halved it (52 s before). From a front door running
+on Railway it would be a copy inside one network. Reading the apksim pack
+into page cache while the APK travels took the app start from 7.2 s to
+under 6.3 s (which also covers two CLI calls).
+
+It also runs as a Railway service (`frontdoor/Dockerfile`:
+Python and a pinned Railway CLI, 158 MB). A project token for the
+environment (`RAILWAY_TOKEN`) is enough to create, drive and destroy
+sandboxes from inside Railway; the account's Priority Boarding carries over.
+The page asks for `FRONTDOOR_PASSWORD` before a phone starts, five wrong
+tries lock an address out for ten minutes, five phones at most run at once,
+and on boot it destroys any sandbox a crash or redeploy left behind (checked
+with a stray one). Costa started a phone from the deployed page on
+2026-12-19.
+
+Now in Android, tried as a sample for the page: the Play Store build (0.1.2)
+starts, but its topics never load: its content sync never finishes, even
+though the app does reach the network (it opened HTTPS connections to
+Google). The demo flavor (5 MB, built from source) reads its content from
+the APK and is ready in under a second. From a front door on this machine
+to a Railway sandbox it took 23.9 s: boot 12.1 s, copy 4.4 s, app start
+7.4 s.
+
+Found on the way: when a viewer connected while the app was still starting,
+the busy CPU sometimes let the server read half an encoded frame from
+ffmpeg, and the player's decoder died on the first error. `server.py` now
+collects the rest of a frame (it follows within 3 ms) and `player.html`
+starts over at the next keyframe after a decode error.
+
+## Which real APKs run
+
+Tried 2026-12-19 on 90 APKs from F-Droid: 60 apps and 30 games,
+a seeded random pick from everything under 40 MB (`survey/pick.py`). Each one
+ran in a throwaway spike container (no GPU, Mesa 25.0.7 llvmpipe, network
+on), set up the way a session runs it: a window on Xvfb, the `stream`
+profile, 30 s, five at a time. An app counts as running if it is still up at
+30 s. Every one of those screenshots was checked by eye, and none was blank
+or an error screen. `survey/results.tsv` has a row per APK with the reason
+for each failure.
+
+**What apksim can install at all.** apksim is x86_64 only (no 32-bit x86).
+Of F-Droid's 5,152 apps, the newest version has no native code in 2,103,
+x86_64 libraries in 2,532, ARM only in 504 (10%), and 32-bit x86 without
+x86_64 in 13. 4,770 (93%) have some version apksim can install. F-Droid
+builds from source and ships every ABI it can; Play Store apps are
+probably ARM only more often, which nobody has measured.
+
+| | Apps | Games | All |
+|---|---|---|---|
+| Run, locally (Mesa 25.0.7) | 54 / 60 | 24 / 30 | 78 / 90 |
+| Run with Railway's Mesa (26.2.4) | 55 | 28 | 83 (92%) |
+
+The second row adds the five Flutter apps from the Mesa bug below. Four of
+them were tried in a Railway sandbox and ran. The fifth (`learnmath`, same
+developer and Flutter build as two of the four) was not tried there, but it
+ran on softpipe like the others. Running apps showed their first frame
+a median 1.7 s after launch (p90 3.5 s), with five running side by side.
+
+**Two of the failures were ours.** Both are fixed in `session/start.sh`, and
+the batch was run again with the fix:
+
+- `SDL_VIDEODRIVER=x11`, set for apksim's window, reaches the app too. A
+  game with its own SDL (built for Android, so with no X11 driver) quits
+  with "x11 not available", and all 3 SDL games in the sample did. With
+  only `DISPLAY` set, apksim finds X11 by itself.
+- glibc 2.41 and later refuse to `dlopen` a library that asks for an
+  executable stack. Older Flutter builds ship a `libapp.so` that does, so
+  the Dart VM can't start (2 apps). `GLIBC_TUNABLES=glibc.rtld.execstack=2`
+  allows it again. That loosens a hardening, but only for the app's own
+  process, and on Railway each player is a VM of its own anyway. The sandbox
+  has glibc 2.43, so it needs the setting too.
+
+**Flutter's Impeller and old llvmpipe.** apksim has no Vulkan, so Flutter's
+Impeller renderer falls back to OpenGL ES. On Debian trixie's Mesa 25.0.7,
+llvmpipe then segfaults within seconds (5 apps: 4 of the games, 1 app). All
+five run with `GALLIUM_DRIVER=softpipe`. The four tried on Railway (Ubuntu
+26.04, Mesa 26.2.4, llvmpipe) ran too, so it is a Mesa bug that has since
+been fixed. Railway sessions are fine; the local session and spike images,
+both on Debian, still have it. Flutter apps on the older Skia renderer ran
+on either Mesa (3 apps).
+
+**What is left is apksim** (7 of 90), and none of it can be fixed from our
+side:
+
+- One APK has no launcher activity: it is a plug-in module for another app.
+- Four hit missing system parts: network service discovery (`NsdManager` is
+  null), the VPN consent dialog, `UserManager.getUserProfiles` (returns
+  null), and the NDK sensor API (`ASensorManager`; the game asserts on it).
+- A Flutter app with a WebView inside it hangs locally and crashes inside
+  Chromium's WebView on Railway (COS-393).
+- A game hangs at start-up in Sentry's native crash handler
+  (`SentryNdk.init`).
+
+**Also seen:**
+
+- No app in the sample uses Play Services (F-Droid doesn't allow them), so
+  the survey says nothing about COS-394. Eleven used a WebView, and it worked
+  in ten of them.
+- Two games turned the display to landscape. The window and Xvfb stay
+  portrait, so one came out letterboxed and the other cut off: the session
+  doesn't follow rotation.
+- Apps that need hardware still run, but some are of little use: an NFC
+  tool says the device has no NFC, a tilt game sits still (the profile's
+  sensors are fixed), and a log viewer asks for `READ_LOGS` over adb.
+
+```bash
+python3 spike/survey/pick.py index-v2.json > spike/survey/sample.tsv   # F-Droid's index
+GLIBC_TUNABLES=glibc.rtld.execstack=2 JOBS=5 spike/survey/survey.sh APK_DIR OUT 30
+python3 spike/survey/summarize.py spike/survey/sample.tsv OUT > spike/survey/results.tsv
+```
+
+## Split APKs
+
+Tried 2026-12-19 on a large Play Store app, from APKMirror as an `.apkm`:
+a 96 MB base APK plus one split per ABI and per screen
+density, Play-signed. Its manifest requires an ABI split and a density
+split (`requiredSplitTypes="base__abi,base__density"`), and the x86_64 split
+is there. Nothing that comes from a mirror can be merged into one APK
+without re-signing it, which would break anything tied to the signing
+certificate (a Maps or Places API key, Play Integrity).
+
+`android apksim -- install` takes one APK, but apksim's adb endpoint takes a
+split set. The steps were `apksim -- adbd --instance s --headless`, then
+`adb install-multiple base.apk split_config.x86_64.apk
+split_config.tvdpi.apk` (0.5 s; `pm path` lists all three), then stop adbd
+and `apksim -- run PACKAGE --instance s` in a window as usual. It
+ran in the no-GPU spike container: first frame at 2.1 s, and through
+onboarding to its home screen with live content. Google's Places
+autocomplete worked; anything that needs location only offered typing an
+address instead. The app loads Play Services
+measurement code, but runs without Play Services itself (COS-394).
+
+**In the front door.** An upload can now be a set (`.apkm`,
+`.xapk`, `.apks`). The front door keeps the base (renamed `base.apk`), the
+x86_64 split, the density split closest to the profile's 210 dpi, feature
+modules and language splits, and drops the rest. A set with no x86_64 split
+is refused before anything starts; an `.aab` is refused with a pointer to
+bundletool. `session/start.sh` installs whatever is in `/app/parts` through
+adbd once, reads the package from `base.apk` with `android analyze`, and
+the restart loop runs that package. The same set, 104 MB in 3 parts:
+
+| | Ready |
+|---|---|
+| podman here (sample or upload) | 3.7 s |
+| Railway, set already in the checkpoint | 18.4 s (5.5 s to boot) |
+| Railway, `.apkm` uploaded from home | 59.5 s, 48 s of it copying 104 MB |
+
+The upload was timed through a front door on this machine. The deployed
+one copies from inside Railway, which wasn't measured. A set Android won't
+take (that set without its ABI split: `INSTALL_FAILED_MISSING_SPLIT`) is
+reported on the page after about 6 s.
+
+## Rotation and dark mode
+
+Tried 2026-12-19 in the local session image (podman, no GPU),
+with the test app, Now in Android and Tensy (`se.voxelmanip.tensy` 2 from
+F-Droid, one of the two survey games that turned).
+
+**How apksim turns.** Both ways print `DROIDSIM-RUN display-changed
+size=1200x540 rotation=90 ... relaunched=N reason=...` on stdout, but they
+differ:
+
+- `rotate` on the control socket turns the display and resizes the host
+  window to 1200x540.
+- An app asking for landscape (`reason=requestedOrientation`) turns the
+  display but leaves the host window at 540x1200, and apksim letterboxes the
+  turned display inside it (243 px tall). Tensy asks 100 ms after its window
+  opens. Its manifest names no orientation; SDL sets it in code.
+- SDL opens the window in the middle of the X screen, so a window turned in
+  place hangs off the edge.
+
+**What the session does.** Xvfb's screen is square (1200x1200). start.sh
+copies apksim's stdout to `/tmp/app.out`, and server.py follows its
+`window` and `display-changed` lines: it moves the window to the top left
+corner at the display's size (`XMoveResizeWindow` through libX11 and
+ctypes; apksim takes a host resize to the size it already has: "display
+1200x540 rot 90 unchanged"), restarts the encoder at the new size, and tells
+the page with a `size` message. The page reshapes its canvas and tells the
+front door, whose phone then lies on its side. From the Rotate button to the
+size message took 282 ms, and to the first frame at the new size 424 ms.
+apksim takes touches in the turned display's pixels, and the page maps to
+the current size: taps landed on Tensy's buttons and Now in Android's tabs.
+
+**Apps that take the turn themselves draw at the old size.** An app that
+handles the configuration change itself (`relaunched=0`, as SDL games do)
+keeps drawing into a buffer of the old shape, and apksim stretches it across
+the window: the last column of pixels smears to the edge. Apps that Android
+relaunches (Now in Android, the test app) are fine. On a phone the app would
+be redrawn at the new size. So when an app asks for landscape within 5 s of
+opening and takes the turn itself, server.py quits it once and start.sh
+starts it again on a landscape profile (the same phone on its side). Tensy
+then draws correctly. The restart puts its first good frame 3.2 s after the
+first one (1.1 s for the app to quit, the restart loop's 1 s pause, then a
+start). An app that asked for an orientation is taken to hold it: the
+Rotate button turns off, because apksim's `rotate` turns it anyway, and
+Tensy turned back to portrait draws in a strip at the top.
+
+**Dark mode** is `night yes|no` on the control socket. Apps that Android
+relaunches for it pick it up. Now in Android handles the change itself
+(apksim: "0 relaunched, 1 window(s) resized") and stayed light until its
+next relaunch (a turn), even after a redraw.
+
+## Not yet known
+
+- Latency from other places and to other regions: one route was measured
+  (London edge, Netherlands sandbox), above.
+- Real games: Unity/Unreal/Godot/libGDX builds with x86_64 libs (F-Droid's
+  games are SDL, Flutter and plain Android views), Vulkan-only games (no
+  Vulkan in apksim), audio.
+- Play Store APKs: how many are ARM only, and how many need Play Services.

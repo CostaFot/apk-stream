@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>apk-stream</title>
+<style>
+  body { margin: 0; background: #111; color: #aaa; font: 13px system-ui, sans-serif;
+         display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 12px; }
+  #screen { height: calc(100vh - 80px); aspect-ratio: 540 / 1200; touch-action: none;
+            background: #000; border-radius: 18px; user-select: none; -webkit-user-drag: none; }
+  .bar { display: flex; gap: 8px; align-items: center; }
+  button { background: #222; color: #ddd; border: 1px solid #333; border-radius: 6px; padding: 4px 10px; }
+</style>
+</head>
+<body>
+<img id="screen" src="/stream" alt="device screen" draggable="false">
+<div class="bar">
+  <button data-key="BACK">Back</button>
+  <span id="stats"></span>
+</div>
+<script>
+const img = document.getElementById('screen');
+let display = { width: 540, height: 1200 };
+fetch('/display').then(r => r.json()).then(d => { display = d; img.style.aspectRatio = `${d.width} / ${d.height}`; });
+
+const send = ev => fetch('/input', { method: 'POST', body: JSON.stringify(ev) });
+const toDevice = e => {
+  const r = img.getBoundingClientRect();
+  return { x: Math.round((e.clientX - r.left) / r.width * display.width),
+           y: Math.round((e.clientY - r.top) / r.height * display.height) };
+};
+
+let down = false, lastMove = 0;
+img.addEventListener('pointerdown', e => { down = true; img.setPointerCapture(e.pointerId); send({ t: 'down', ...toDevice(e) }); });
+img.addEventListener('pointermove', e => {
+  if (!down) return;
+  const now = performance.now();
+  if (now - lastMove < 16) return;  // ~60 moves a second is plenty
+  lastMove = now;
+  send({ t: 'move', ...toDevice(e) });
+});
+const up = e => { if (!down) return; down = false; send({ t: 'up', ...toDevice(e) }); };
+img.addEventListener('pointerup', up);
+img.addEventListener('pointercancel', up);
+
+document.querySelectorAll('[data-key]').forEach(b => b.onclick = () => send({ t: 'key', k: b.dataset.key }));
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') return send({ t: 'key', k: 'BACK' });
+  if (e.key === 'Backspace') return send({ t: 'key', k: 'DEL' });
+  if (e.key === 'Enter') return send({ t: 'key', k: 'ENTER' });
+  if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) send({ t: 'text', s: e.key });
+});
+
+setInterval(async () => {
+  const s = await (await fetch('/stats')).json();
+  document.getElementById('stats').textContent =
+    `grabbed ${s.grabbed} (avg ${(s.grab_ms / Math.max(1, s.grabbed)).toFixed(0)} ms) · changed ${s.changed} · inputs ${s.inputs}` +
+    (s.inputs ? ` (avg ${(s.input_ms / s.inputs).toFixed(1)} ms)` : '');
+}, 1000);
+</script>
+</body>
+</html>

@@ -1,0 +1,36 @@
+{
+  "name": "stream",
+  "description": "Phone layout (411x914 dp) at half the pixels, for streaming",
+  "apiLevel": 37,
+  "width": 540,
+  "height": 1200,
+  "densityDpi": 210,
+  "locale": "en-US",
+  "night": false,
+  "fontScale": 1.0,
+  "refreshRate": 60,
+  "systemBars": false,
+  "statusBarHeight": 24,
+  "navigationBarHeight": 48,
+  "sensors": {
+    "accelerometer": [
+      0,
+      9.80665,
+      0
+    ],
+    "gyroscope": [
+      0,
+      0,
+      0
+    ],
+    "light": 300
+  },
+  "location": {
+    "enabled": true,
+    "latitude": 37.422,
+    "longitude": -122.0841,
+    "altitude": 10,
+    "accuracy": 5
+  },
+  "camera": "none"
+}

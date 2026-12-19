@@ -397,6 +397,53 @@ relaunches for it pick it up. Now in Android handles the change itself
 (apksim: "0 relaunched, 1 window(s) resized") and stayed light until its
 next relaunch (a turn), even after a redraw.
 
+## What an app sees: the sample app
+
+Not a Phone (`sample/`, 2026-12-20) asks Android about the phone it runs on,
+so it is a record of what apksim tells an app. Run in the local session image
+and on staging, as one APK and as a split set:
+
+| | What the app gets |
+|---|---|
+| `Build` | manufacturer and model "Droidsim", Android 17 (API 37) |
+| `/proc` | the host's: CPU name, cores, memory, kernel, hostname (Railway: AMD EPYC 9655P, 16 cores, 7.7 GB, 6.18.60-railway, `fvm-…`) |
+| Sensors | an accelerometer that streams (0, 9.81, 0) without end, gyroscope zeros, 300 lux: the profile's numbers |
+| Location | permission granted with no dialog; network and fused providers, both at the profile's 37.422, -122.0841 (±5 m) |
+| Sound | an `AudioTrack` plays in real time into apksim's null backend; Android lists a speaker |
+| Camera, vibration | no cameras; `hasVibrator()` false |
+| Battery | present, 100%, on AC, exactly 25.0 °C, Li-ion |
+| Network | Wi-Fi, says `ConnectivityManager`; Cloudflare answers from London from here, Amsterdam (85 ms) from a sandbox |
+| GL | llvmpipe (Mesa 25.0.7 here, 26.2.4 on Railway), 600 triangles at 50–60 fps |
+| Typing | no on-screen keyboard; the player's keys arrive through the host IME, Enter included |
+
+A Compose animation draws at 63 fps (apksim measures the X display's vsync
+at 62.5 Hz). Full-screen static, the worst picture for H.264, streamed at
+1.96 Mbit/s at 30 fps, against ~0.3 for the static home screen. Back on an
+app's first screen finishes it, and the process exits; `start.sh` starts it
+again about 3 s later, so the sample catches Back there and says there's no
+home screen instead.
+
+**bundletool's variants.** An `.apks` from `bundletool build-apks` holds one
+variant per range of Android versions, each a full set of splits: for this
+app (minSdk 26) one from 26, one from 29 and one from 32, the second and
+third named `base-master_2.apk`, `base-x86_64_3.apk` and so on. The front
+door took all three as one set (234 parts) until it read `toc.pb` (a
+protobuf, read with the standard library) and kept the variant Android 37
+gets. Compose brings native code (androidx graphics-path, for four ABIs) and
+~80 languages; `localeFilters` keeps the app's five, so the set the phone
+installs is 7 parts, 2.2 MB: base, x86_64, tvdpi and four languages.
+
+| On staging, from the front door | Ready |
+|---|---|
+| APK sample (1.2 MB, copied in) | 8.8 s |
+| split sample, already in the checkpoint | 14.3 s |
+| the `.apks` uploaded from here (2.2 MB) | 15.0 s |
+
+Seen on the way: a Rotate sent while the app was restarting turned the
+display to 1200x540 but left the window at 540x1200, so the picture came out
+squashed until the next turn. `server.py` follows the window from apksim's
+`display-changed` line, and none was printed.
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

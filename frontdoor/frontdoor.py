@@ -63,18 +63,19 @@ FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 mi
 # Ready-to-run apps, so a visitor doesn't need one of their own. An entry is
 # an APK in samples/ ("file"), or a split set's folder ("parts"), which on
 # Railway is read from /app/samples/<parts> in the checkpoint. Not a Phone is
-# ours (sample/, which builds both: sample/build.sh), offered both ways so the
-# split install has a sample too.
+# ours (sample/, which builds both: sample/build.sh). A hidden one isn't on the
+# page but starts by its ID (X-Sample, try.sh --sample): the split set is there
+# to test the split install with, not for visitors.
 SAMPLES: dict[str, dict] = {
     "notaphone": {
         "name": "Not a Phone", "file": "notaphone.apk",
-        "about": "Ours: a hardware test for a phone that isn’t there. One APK.",
+        "about": "Ours: a hardware test for a phone that isn’t there.",
         "package": "dev.apkstream.notaphone", "version": "1.0",
     },
     "notaphone-split": {
         "name": "Not a Phone, split", "parts": "notaphone",
         "about": "The same app as the Play Store installs it: a base APK and its splits.",
-        "package": "dev.apkstream.notaphone", "version": "1.0",
+        "package": "dev.apkstream.notaphone", "version": "1.0", "hidden": True,
     },
 }
 
@@ -481,7 +482,7 @@ class Handler(BaseHTTPRequestHandler):
                              "needsPassword": bool(PASSWORD) or not LOCAL,
                              "samples": [{"id": k, "name": v["name"], "about": v["about"],
                                           "size": v["size"]}
-                                         for k, v in SAMPLES.items()]})
+                                         for k, v in SAMPLES.items() if not v.get("hidden")]})
         elif m := re.fullmatch(r"/api/sessions/([\w-]+)", path):
             if s := self._session(m.group(1)):
                 s.seen = time.time()          # an open page polls: that's the heartbeat

@@ -30,7 +30,8 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
   `.xapk`, `.apks`) and starts a phone for it. `frontdoor.py` is the server
   (upload, checks, picking a set's parts, sessions, the idle reaper);
   its `SAMPLES` lists apps the page offers to run without an upload (Not a
-  Phone, as one APK and as a split set, both in `frontdoor/samples/`; a
+  Phone, one APK) and hidden ones that start only by ID (Not a Phone as a
+  split set, for testing the split install), all in `frontdoor/samples/`; a
   split set runs from the checkpoint, where `refresh.sh` puts it);
   `backends.py` holds the one `start()` call, for podman here or a Railway
   sandbox per player; `index.html` is the page.

@@ -4,7 +4,8 @@
 #
 #   spike/railway/try.sh APP.apk            an APK or a split set (.apkm, .xapk, .apks)
 #   spike/railway/try.sh --sample ID        one of the front door's samples (SAMPLES in frontdoor.py):
-#                                           notaphone (one APK) or notaphone-split (a split set)
+#                                           notaphone (one APK) or notaphone-split (a split set,
+#                                           hidden from the page)
 #
 # Reads STAGING_URL and FRONTDOOR_PASSWORD from .env.staging at the repo root
 # (gitignored; the staging test password, never production's). The phone

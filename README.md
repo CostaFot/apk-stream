@@ -15,3 +15,5 @@ Exploration stage.
 `spike/` holds the throwaway exploration code and
 [`spike/FINDINGS.md`](spike/FINDINGS.md), the measurements: how apksim is
 driven, how to get frames out, and what one player costs.
+
+MIT licensed: see [LICENSE](LICENSE).

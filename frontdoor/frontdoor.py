@@ -69,7 +69,7 @@ FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 mi
 SAMPLES: dict[str, dict] = {
     "notaphone": {
         "name": "Not a Phone", "file": "notaphone.apk",
-        "about": "Ours: a hardware test for a phone that isn’t there.",
+        "about": "A hardware test for a phone that isn’t there.",
         "package": "dev.apkstream.notaphone", "version": "1.0",
     },
     "notaphone-split": {

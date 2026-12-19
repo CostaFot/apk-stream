@@ -1,14 +1,16 @@
 #!/usr/bin/env bash
 # Puts session/'s files in the apk-stream-session checkpoint, so the phones
-# the front door starts from then on run them. Boots a sandbox from
-# the checkpoint, copies the files over the old ones, saves the checkpoint
-# under the same name (which replaces it), then boots it once more to check
-# that the files came through. Everything else in the checkpoint stays: the
-# packages, apksim, app.apk, /app/samples.
+# the front door starts from then on run them, and the front door's split-set
+# samples (frontdoor/samples/<name>/ with a base.apk) at /app/samples/<name>,
+# where a phone installs them from. Boots a sandbox from the checkpoint,
+# copies the files over the old ones, saves the checkpoint under the same
+# name (which replaces it), then boots it once more to check that the files
+# came through. Everything else in the checkpoint stays: the packages,
+# apksim, app.apk, any other /app/samples/<name>.
 #
 # .github/workflows/checkpoint.yml runs it on every push to main that changes
-# session/, with a project token in RAILWAY_TOKEN. By hand it needs the
-# Railway CLI logged in.
+# session/ or frontdoor/samples/, with a project token in RAILWAY_TOKEN. By
+# hand it needs the Railway CLI logged in.
 #
 # Files only: a change to the packages in session/Dockerfile still needs
 # setup.sh's apt line run in the checkpoint, and setup.sh rebuilds it whole.
@@ -49,6 +51,18 @@ cp spike/railway/restart.sh spike/railway/cpu.sh "$stage/root/"
 git rev-parse HEAD > "$stage/app/checkpoint-commit"
 files=(app/profile.json app/server.py app/player.html app/start.sh app/checkpoint-commit
        root/restart.sh root/cpu.sh)
+# A sample's folder is replaced whole, so a part dropped from it goes too.
+samples=()
+for d in frontdoor/samples/*/; do
+  [ -f "$d/base.apk" ] || continue
+  n=$(basename "$d")
+  samples+=("/app/samples/$n")
+  mkdir -p "$stage/app/samples/$n"
+  for f in "$d"*.apk; do
+    cp "$f" "$stage/app/samples/$n/"
+    files+=("app/samples/$n/$(basename "$f")")
+  done
+done
 want=$(cd "$stage" && sha256sum "${files[@]}")
 
 # Flags go before `--`: after it they are part of the command.
@@ -71,6 +85,7 @@ boot
 echo "refresh: copying $(git rev-parse --short HEAD) into sandbox $id"
 # Files named one by one, so the tar has no directory entries to change
 # /app's or /root's owner and mode.
+[ ${#samples[@]} -eq 0 ] || x "$id" "rm -rf ${samples[*]} && mkdir -p ${samples[*]}" </dev/null
 tar czf - -C "$stage" --owner=0 --group=0 "${files[@]}" | x "$id" 'tar xzf - -C /'
 [ "$(x "$id" "cd / && sha256sum ${files[*]}" </dev/null)" = "$want" ] ||
   { echo "refresh: the files in sandbox $id don't match; not saving" >&2; exit 1; }

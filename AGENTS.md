@@ -29,11 +29,19 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
 - `frontdoor/`: the page that takes an APK or a split APK set (`.apkm`,
   `.xapk`, `.apks`) and starts a phone for it. `frontdoor.py` is the server
   (upload, checks, picking a set's parts, sessions, the idle reaper);
-  its `SAMPLES` lists apps the page offers to run without an upload (none
-  yet; a split-set sample goes in the checkpoint through
-  `spike/railway/setup.sh`);
+  its `SAMPLES` lists apps the page offers to run without an upload (Not a
+  Phone, as one APK and as a split set, both in `frontdoor/samples/`; a
+  split set runs from the checkpoint, where `refresh.sh` puts it);
   `backends.py` holds the one `start()` call, for podman here or a Railway
   sandbox per player; `index.html` is the page.
+- `sample/`: Not a Phone, our own sample app (Compose, release build): a
+  hardware test for a phone that isn't there. Sixteen tests show what the
+  stream does (touch, scrolling, typing, Rotate, Dark mode, animation, GL,
+  the latency probe) and say what it can't do yet (tilt, location, sound,
+  two fingers, a camera); a test that can tell passes by itself once the
+  player can do it. `sample/build.sh` builds the APK and the split set into
+  `frontdoor/samples/` (the set's parts picked by the front door's own code);
+  commit those with the source.
 - `spike/`: throwaway exploration. `ctl.py` is the control-socket client;
   `serve.py` the first screenshot-based stream; `measure.py`, `encode.py`,
   `capture.py` the measuring scripts; `container/` the no-GPU density tests;
@@ -69,7 +77,8 @@ It also runs as the Railway service `frontdoor` in the apk-stream project
 (`railway domain list -s frontdoor -e production` gives its URL). The
 service follows `main` on GitHub: a push that changes `frontdoor/` deploys
 it (root directory `/frontdoor`, watch path `/frontdoor/**`). The phones run
-from the checkpoint instead, and a push that changes `session/` refreshes it: the
+from the checkpoint instead, and a push that changes `session/` or
+`frontdoor/samples/` refreshes it: the
 GitHub workflow `checkpoint.yml` runs `spike/railway/refresh.sh` (about 25 s),
 which copies the files in, saves the checkpoint and checks a fresh boot of
 it. `/app/checkpoint-commit` in a phone says which commit it runs. The
@@ -130,7 +139,7 @@ reaches staging's sandboxes.
 ```bash
 git push origin HEAD:staging                     # refreshes staging's checkpoint for session/; deploys frontdoor/ (and so switches it on)
 spike/railway/staging.sh up                      # deploy the staging branch's latest commit
-spike/railway/try.sh APP.apk                     # or try.sh --sample ID; prints the /s/<id> page to open
+spike/railway/try.sh APP.apk                     # or try.sh --sample notaphone-split; prints the /s/<id> page to open
 spike/railway/staging.sh down                    # when done: removes the deployment and any phones left
 git push origin HEAD:main                        # once it works on staging
 ```
@@ -173,8 +182,9 @@ they don't sign in to production with Costa's password.
   Railway checkpoint follows on the push to `main`, or by hand with
   `spike/railway/refresh.sh`. That copies files only: a package change in
   `session/Dockerfile` needs `setup.sh`'s apt line run in the checkpoint too.
-  A new split-set sample goes in by hand, at `/app/samples/<name>` (create a
-  sandbox from the checkpoint, copy it in, checkpoint again).
+  A split-set sample in `frontdoor/samples/<name>/` goes in at
+  `/app/samples/<name>` the same way; one kept out of git goes in by hand
+  (create a sandbox from the checkpoint, copy it in, checkpoint again).
 - apksim resizes its window only for `rotate` on the control socket; when an
   app asks for landscape itself, the window stays portrait and the turned
   display is letterboxed in it. server.py moves and resizes the window itself

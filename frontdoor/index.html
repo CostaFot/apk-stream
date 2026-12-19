@@ -206,7 +206,7 @@ function showIdle(error) {
     ${config.needsPassword ? `<label for="pw">Password</label>
       <input type="password" id="pw" autocomplete="current-password" value="${esc(password)}">` : ''}
     ${config.samples.length ? `<div class="samples"><p class="eyebrow">Samples</p>
-      ${config.samples.map(x => `<button class="sample" data-sample="${esc(x.id)}">${esc(x.name)}</button>`).join('')}</div>` : ''}
+      ${config.samples.map(x => `<button class="sample" data-sample="${esc(x.id)}">${esc(x.name)}<span>${esc(x.about)}</span></button>`).join('')}</div>` : ''}
     <p class="fine">.apk, .apks, .apkm or .xapk, x86_64. ${config.maxMinutes} minutes per session.</p>`;
   const pick = () => config.needsPassword && !password ? showIdle('Enter the password first.') : file.click();
   panel.querySelectorAll('[data-sample]').forEach(b => {

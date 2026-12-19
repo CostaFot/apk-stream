@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+  <string name="app_name">Not a Phone</string>
+  <string name="tagline">A hardware test for a phone that isn\'t there.</string>
+</resources>

@@ -1,6 +1,7 @@
 # Phones run from the Railway checkpoint apk-stream-session, not from the
 # frontdoor service, so a push that changes session/ only reaches them once the
-# checkpoint has the new files. spike/railway/refresh.sh puts them in.
+# checkpoint has the new files. spike/railway/refresh.sh puts them in, and the
+# split-set samples in frontdoor/samples/ with them.
 # Each environment has its own checkpoint: a push to main refreshes
 # production's, a push to staging refreshes staging's.
 name: Refresh the phone checkpoint
@@ -10,6 +11,7 @@ on:
     branches: [main, staging]
     paths:
       - session/**
+      - frontdoor/samples/**
       - spike/railway/refresh.sh
       - spike/railway/restart.sh
       - spike/railway/cpu.sh

@@ -60,10 +60,23 @@ PASSWORD = os.environ.get("FRONTDOOR_PASSWORD", "")
 LOCAL = HOST in ("127.0.0.1", "localhost", "::1")
 FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 minutes
 
-# Ready-to-run apps, so a visitor doesn't need one of their own. None yet.
-# An entry is an APK in samples/ ("file"), or a split set's folder ("parts"),
-# which on Railway is read from /app/samples/<parts> in the checkpoint.
-SAMPLES: dict[str, dict] = {}
+# Ready-to-run apps, so a visitor doesn't need one of their own. An entry is
+# an APK in samples/ ("file"), or a split set's folder ("parts"), which on
+# Railway is read from /app/samples/<parts> in the checkpoint. Not a Phone is
+# ours (sample/, which builds both: sample/build.sh), offered both ways so the
+# split install has a sample too.
+SAMPLES: dict[str, dict] = {
+    "notaphone": {
+        "name": "Not a Phone", "file": "notaphone.apk",
+        "about": "Ours: a hardware test for a phone that isn’t there. One APK.",
+        "package": "dev.apkstream.notaphone", "version": "1.0",
+    },
+    "notaphone-split": {
+        "name": "Not a Phone, split", "parts": "notaphone",
+        "about": "The same app as the Play Store installs it: a base APK and its splits.",
+        "package": "dev.apkstream.notaphone", "version": "1.0",
+    },
+}
 
 if os.environ.get("BACKEND", "podman") == "railway":
     BACKEND = backends.Railway(
@@ -157,18 +170,81 @@ ABIS = {"armeabi", "armeabi_v7a", "arm64_v8a", "x86", "x86_64", "mips", "mips64"
 DPIS = {"ldpi": 120, "mdpi": 160, "tvdpi": 213, "hdpi": 240, "xhdpi": 320, "xxhdpi": 480,
         "xxxhdpi": 640}
 PHONE_DPI = 210                              # session/profile.json
+PHONE_SDK = 37                               # its apiLevel
 
 
-def pick_parts(names, base_hint=None):
+def _protobuf(b):
+    """(field number, value) of each field in a protobuf message: enough of
+    the wire format to read bundletool's toc.pb with the standard library."""
+    i = 0
+    while i < len(b):
+        key, i = _varint(b, i)
+        kind = key & 7
+        if kind == 0:
+            v, i = _varint(b, i)
+        elif kind == 2:
+            n, i = _varint(b, i)
+            v, i = b[i:i + n], i + n
+        elif kind in (1, 5):
+            v, i = b[i:i + (8 if kind == 1 else 4)], i + (8 if kind == 1 else 4)
+        else:
+            raise ValueError(f"wire type {kind}")
+        yield key >> 3, v
+
+
+def _varint(b, i):
+    n = shift = 0
+    while True:
+        c = b[i]
+        i += 1
+        n |= (c & 0x7f) << shift
+        shift += 7
+        if c < 0x80:
+            return n, i
+
+
+def bundletool_variant(z):
+    """For an .apks from bundletool: the APKs of the variant this phone gets,
+    and the suffix bundletool put on their names, or (None, "") for any other
+    set. bundletool makes one variant per range of Android versions (from
+    minSdk, from 29, ...), each a full set of splits; the second one's are
+    named base-master_2.apk and so on. Android 37 gets the newest one."""
+    if "toc.pb" not in z.namelist():
+        return None, ""
+    def field(msg, number):
+        return [v for f, v in _protobuf(msg) if f == number]
+    best = None                     # (SDK floor, variant number, paths)
+    try:
+        # BuildApksResult.variant: Variant.targeting.sdk_version_targeting.value
+        # .min.value, Variant.apk_set.apk_description.path, Variant.variant_number
+        for variant in field(z.read("toc.pb"), 1):
+            floors = [m for t in field(variant, 1) for st in field(t, 1) for sv in field(st, 1)
+                      for mn in field(sv, 1) for m in field(mn, 1)]
+            floor = min(floors) if floors else 0
+            number = (field(variant, 3) or [0])[0]
+            paths = {p.decode() for a in field(variant, 2) for d in field(a, 2) for p in field(d, 2)}
+            if floor <= PHONE_SDK and paths and (best is None or floor > best[0]):
+                best = (floor, number, paths)
+    except (ValueError, IndexError, UnicodeDecodeError):
+        return None, ""
+    if best is None:
+        return None, ""
+    return best[2], f"_{best[1] + 1}" if best[1] else ""
+
+
+def pick_parts(names, base_hint=None, suffix=""):
     """The APKs of a split set to install: the base, every other non-config
     part (feature modules), and of each part's config splits the x86_64 one,
     the density closest to the phone's, and all the rest (languages). Returns
-    (base, [the others]) and the ABIs on offer."""
+    (base, [the others]) and the ABIs on offer. suffix: bundletool's variant
+    suffix, which every name ends with (base-x86_64_3.apk)."""
     apks = [n for n in names if n.endswith(".apk")
             and not n.startswith(("standalones/", "archive/", "__MACOSX/"))]
     main, configs = [], {}                   # configs: group -> [(qualifier, name)]
     for n in apks:
         stem = n[:-4]
+        if suffix and stem.endswith(suffix):
+            stem = stem[:-len(suffix)]
         m = BUNDLETOOL_SPLIT.fullmatch(stem)
         if m and m["q"] != "master":
             configs.setdefault(m["group"], []).append((m["q"], n))
@@ -180,7 +256,8 @@ def pick_parts(names, base_hint=None):
             main.append(n)
     if not main:
         raise Rejected("there's no base APK among the APKs inside it.")
-    named = [n for n in main if os.path.basename(n) in ("base.apk", "base-master.apk", base_hint)]
+    named = [n for n in main if os.path.basename(n) in
+             ("base.apk", "base-master.apk", f"base-master{suffix}.apk", base_hint)]
     base = named[0] if named else max(main, key=lambda n: names[n])
     offered = {q for parts in configs.values() for q, _ in parts if q in ABIS}
     keep = [n for n in main if n != base]
@@ -196,6 +273,9 @@ def pick_parts(names, base_hint=None):
 def unpack_set(path, filename):
     with zipfile.ZipFile(path) as z:
         sizes = {i.filename: i.file_size for i in z.infolist()}
+        variant, suffix = bundletool_variant(z)
+        if variant:
+            sizes = {n: size for n, size in sizes.items() if n in variant}
         meta = {}
         for name in ("info.json", "manifest.json"):     # .apkm's, .xapk's
             if name in sizes and sizes[name] < 1 << 20:
@@ -205,7 +285,7 @@ def unpack_set(path, filename):
                     pass
         package = meta.get("pname") or meta.get("package_name")
         try:
-            base, others, offered = pick_parts(sizes, package and package + ".apk")
+            base, others, offered = pick_parts(sizes, package and package + ".apk", suffix)
         except Rejected as e:
             raise Rejected(f"{filename} isn't a split APK set: {e}")
         x86_64_or_refuse({a.replace("_v", "-v") for a in offered}, filename,
@@ -470,8 +550,9 @@ class Handler(BaseHTTPRequestHandler):
             if path.is_file():
                 info["abis"] = sorted(native_abis(path))
             else:
-                info["abis"] = sample["abis"]
-                info["parts"] = sample["files"]
+                apks = sorted(path.glob("*.apk"))
+                info["abis"] = sample.get("abis") or sorted(set().union(*map(native_abis, apks)))
+                info["parts"] = sample.get("files") or [p.name for p in apks]
             s = Session(str(path), info, owned=False,
                         preinstalled=sample.get("parts") if BACKEND.name == "railway" else None)
             SESSIONS[s.id] = s

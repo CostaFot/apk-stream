@@ -22,8 +22,10 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
 - `session/`: one player's session as a container image. `start.sh` runs Xvfb
   and the app in a window; `server.py` serves the page and a WebSocket (H.264
   out, one frame per message; input and ping in), and follows the window when
-  the app turns (`size` messages); `player.html` decodes with WebCodecs, has
-  Back, Rotate and Dark mode, and the latency probe. `app.apk` is gitignored: copy one in.
+  the app turns (`size` messages), and sets the tilt and location again when
+  the app restarts or the display turns; `player.html` decodes with
+  WebCodecs, has Back, Rotate, Dark mode, Tilt, Location and Screenshot, and
+  the latency probe. `app.apk` is gitignored: copy one in.
   A split APK set mounted at `/app/parts` (base named `base.apk`) runs
   instead; `start.sh` installs it through apksim's adbd.
 - `frontdoor/`: the page that takes an APK or a split APK set (`.apkm`,
@@ -155,6 +157,8 @@ they don't sign in to production with Costa's password.
 - The control socket (`~/.apksim/run/<instance>/control.sock`) takes a text
   line and answers `OK <n>\n` plus n bytes. It serves one connection at a
   time: a second client hangs until the first disconnects. Share one.
+  server.py holds it from the moment the app's window opens, so in a running
+  session a second client (`spike/ctl.py`) hangs: go through the page.
 - Never drive a stream through `android apksim -- screenshot`: each CLI call
   costs ~430 ms of start-up. Talk to the socket.
 - `screenshot` is PNG only and takes ~106 ms on a busy game frame. Fine for

@@ -12,8 +12,13 @@ orientation, so it can't be turned); the stream starts again with a keyframe.
 Text messages from the browser are JSON: {"t": "down|move|up", "x", "y"} in the
 window's pixels as it is now, {"t": "key", "k"}, {"t": "text", "s"},
 {"t": "ping", "c"} (answered with pong), {"t": "rotate"} (portrait to landscape
-and back, as turning the phone would) and {"t": "night", "on"} (dark mode; the
-server says {"t": "night", "on"} when a viewer connects and after each change).
+and back, as turning the phone would), {"t": "night", "on"} (dark mode; the
+server says {"t": "night", "on"} when a viewer connects and after each change),
+{"t": "tilt", "x", "y"} (which way is down, see Device) and {"t": "location",
+"lat", "lon"} (the server says {"t": "tilt"} and {"t": "location"} back when a
+viewer connects, and the location after each change). GET /screenshot (?at=
+the player's local time, for the file's name) is a PNG of the app's display, as
+a download.
 
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
 APP_EVENTS (apksim's stdout, which start.sh copies to a file), APP_ORIENTATION
@@ -25,6 +30,7 @@ import ctypes
 import fcntl
 import hashlib
 import json
+import math
 import os
 import re
 import select
@@ -35,7 +41,7 @@ import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, quote, urlparse
 
 PORT = int(os.environ.get("PORT", "8080"))
 TOKEN = os.environ.get("STREAM_TOKEN", "")
@@ -100,10 +106,9 @@ class Ctl:
                         self.buf += chunk
                     header, self.buf = self.buf.split(b"\n", 1)
                     status, _, size = header.decode().partition(" ")
-                    payload = self._read(int(size))
-                    if status != "OK":
+                    if status != "OK":  # "ERR usage: ...", with nothing after it
                         raise RuntimeError(f"{line!r}: {header.decode()}")
-                    return payload
+                    return self._read(int(size))
                 except (OSError, ConnectionError):
                     self.sock = None
             raise ConnectionError("control socket unavailable")
@@ -133,11 +138,14 @@ class Window:
 
     OPENED = re.compile(rb"^DROIDSIM-RUN window .*?\bwindow=(\d+)x(\d+)\b.*?\bx11=(0x[0-9a-f]+)")
     TURNED = re.compile(rb"^DROIDSIM-RUN display-changed size=(\d+)x(\d+)")
+    ROTATION = re.compile(rb"\brotation=(\d+)")
+    TITLE = re.compile(rb"\btitle=(.*)$")
     ASKED = re.compile(rb"\breason=requestedOrientation")
     TAKEN = re.compile(rb"\brelaunched=0\b")
 
     def __init__(self, w, h):
         self.size, self.seq, self.xid, self.opened, self.locked = (w, h), 0, None, 0.0, False
+        self.rotation, self.title = 0, ""
         self.x11 = ctypes.CDLL("libX11.so.6")
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
@@ -175,9 +183,18 @@ class Window:
                 *lines, buf = buf.split(b"\n")
                 for line in lines:
                     if m := self.OPENED.match(line):
-                        self.xid, self.opened = int(m[3], 16), time.monotonic()
-                    elif not (m := self.TURNED.match(line)):
+                        self.xid, self.opened, self.rotation = int(m[3], 16), time.monotonic(), 0
+                        if t := self.TITLE.search(line):
+                            self.title = t[1].decode(errors="replace").strip()
+                    elif m := self.TURNED.match(line):
+                        if r := self.ROTATION.search(line):
+                            self.rotation = int(r[1])
+                    else:
                         continue
+                    # The app came up again, or the display turned: put the
+                    # world back (Device).
+                    opened = m.re is self.OPENED
+                    threading.Thread(target=_quietly, args=(device.restore, opened), daemon=True).start()
                     size = (int(m[1]), int(m[2]))
                     asked = m.re is self.TURNED and self.ASKED.search(line)
                     if asked and not self.locked:
@@ -195,7 +212,57 @@ class Window:
                         self.size, self.seq = size, self.seq + 1
 
 
+G = 9.80665
+
+
+class Device:
+    """What's around the phone, which outlives the app: where it is and which
+    way is down. The player sets both; both are set again when the app
+    restarts, and the tilt when the display turns.
+
+    The tilt is kept as the player gives it, in terms of the picture as shown:
+    (x, y) in the unit disc is the way down within the screen, x to the right
+    and y down. (0, 1), the default, is a phone held upright; (0, 0) lies flat
+    on its back; on the rim it stands on that edge. Android's accelerometer
+    reads in the phone's own frame, which turns with the display: a phone held
+    upright in landscape reads (9.8, 0, 0) at rotation 90, as apksim's
+    "landscape" pose does."""
+
+    def __init__(self):
+        self.tilt = (0.0, 1.0)
+        self.location = None  # (lat, lon), once the player picks one
+
+    def accelerometer(self):
+        x, y = self.tilt
+        # what the sensor reads is the push against gravity, so: up
+        sx, sy, sz = -x * G, y * G, math.sqrt(max(0.0, 1 - x * x - y * y)) * G
+        dx, dy = {90: (sy, -sx), 180: (-sx, -sy), 270: (-sy, sx)}.get(window.rotation, (sx, sy))
+        return dx, dy, sz
+
+    def set_tilt(self, x: float, y: float):
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError(f"no such tilt: {x}, {y}")
+        r = math.hypot(x, y)
+        self.tilt = (x / r, y / r) if r > 1 else (x, y)
+        self._tilt()
+
+    def _tilt(self):
+        ctl.cmd("sensor set accelerometer " + " ".join(f"{v:.4f}" for v in self.accelerometer()))
+
+    def set_location(self, lat: float, lon: float):
+        if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+            raise ValueError(f"no such place: {lat}, {lon}")
+        ctl.cmd(f"location set {lat:.6f} {lon:.6f}")
+        self.location = (lat, lon)
+
+    def restore(self, opened: bool):
+        if opened and self.location:
+            self.set_location(*self.location)
+        self._tilt()
+
+
 window = Window(W, H)
+device = Device()
 threading.Thread(target=window.follow, daemon=True).start()
 
 
@@ -314,12 +381,37 @@ def handle_input(msg: dict, ws: WebSocket):
     elif t == "night":
         ctl.cmd("night yes" if msg.get("on") else "night no")
         send_night(ws)
+    elif t == "tilt":
+        device.set_tilt(float(msg["x"]), float(msg["y"]))
+    elif t == "location":
+        device.set_location(float(msg["lat"]), float(msg["lon"]))
+        send_location(ws)
 
 
 def send_night(ws: WebSocket):
     # "Night mode: yes (configuration night=yes)"
     on = ctl.cmd("night").decode().split(":", 1)[1].split()[0] == "yes"
     ws.send(0x1, json.dumps({"t": "night", "on": on}).encode())
+
+
+def send_location(ws: WebSocket):
+    at = json.loads(ctl.cmd("location state"))["position"]
+    ws.send(0x1, json.dumps({"t": "location", "lat": at["latitude"], "lon": at["longitude"]}).encode())
+
+
+def send_device(ws: WebSocket):
+    x, y = device.tilt
+    ws.send(0x1, json.dumps({"t": "tilt", "x": x, "y": y}).encode())
+    send_night(ws)
+    send_location(ws)
+
+
+def screenshot_name(at: str):
+    """As Android names them, Screenshot_20261220-011530_Not a Phone.png, at
+    the player's own time (at) if it sent one."""
+    app = re.sub(r'[\\/:*?"<>|\x00-\x1f]', "", window.title).strip()
+    at = at if re.fullmatch(r"\d{8}-\d{6}", at) else time.strftime("%Y%m%d-%H%M%S")
+    return f"Screenshot_{at}" + (f"_{app}" if app else "") + ".png"
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -341,14 +433,21 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(200, "text/html", PAGE)
         if url.path == "/display":
             return self._reply(200, "application/json", ctl.cmd("display"))
+        if url.path == "/screenshot":
+            name = screenshot_name(parse_qs(url.query).get("at", [""])[0])
+            plain = name.encode("ascii", "replace").decode().replace("?", "_")
+            return self._reply(200, "image/png", ctl.cmd("screenshot"), {
+                "Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name)}"})
         if url.path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
             return self._websocket()
         self._reply(404, "text/plain", b"not found")
 
-    def _reply(self, code, ctype, body):
+    def _reply(self, code, ctype, body, headers=None):
         self.send_response(code)
         self.send_header("Content-Type", ctype)
         self.send_header("Content-Length", str(len(body)))
+        for k, v in (headers or {}).items():
+            self.send_header(k, v)
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(body)
@@ -368,7 +467,7 @@ class Handler(BaseHTTPRequestHandler):
         ws.send(0x1, json.dumps({"t": "hello", "w": w, "h": h, "fps": FPS}).encode())
         stop = threading.Event()
         threading.Thread(target=video_pump, args=(ws, stop), daemon=True).start()
-        threading.Thread(target=lambda: _quietly(send_night, ws), daemon=True).start()
+        threading.Thread(target=_quietly, args=(send_device, ws), daemon=True).start()
         try:
             while True:
                 opcode, data = ws.recv()

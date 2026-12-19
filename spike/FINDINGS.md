@@ -397,6 +397,42 @@ relaunches for it pick it up. Now in Android handles the change itself
 (apksim: "0 relaunched, 1 window(s) resized") and stayed light until its
 next relaunch (a turn), even after a redraw.
 
+## Tilt, location and screenshots
+
+Tried 2026-12-20 in the local session image, with Not a Phone, whose Tilt
+and Location tests pass once the reading changes or the position isn't the
+profile's.
+
+**What the control socket has.** `sensor list|get NAME|set NAME V1 [V2 V3]`
+and `sensor pose portrait|reverse-portrait|landscape|reverse-landscape|flat|face-down`
+for the three sensors apksim has (accelerometer, gyroscope, light);
+`location [state]|set LAT LON [ALT [ACC]]|route [loop] POINTS|enable|disable`;
+and `screenshot`. An error comes back as one `ERR usage: ...` line with
+nothing after it, not `OK <n>`.
+
+**The accelerometer reads in the phone's own frame.** `rotate` doesn't
+change the reading, and a pose doesn't turn the display: apksim never turns
+the display by itself. So after Rotate, a phone held upright in landscape
+would still read (0, 9.81, 0), which a landscape game takes as a phone on
+its side. The player's Tilt pad says which way is down in the picture as
+shown, and server.py turns that into the phone's frame by the display's
+rotation (taken from `display-changed`): held upright at rotation 90 it
+reads (9.81, 0, 0), as apksim's `landscape` pose does. server.py sets it
+again after every turn and whenever the app's window opens, and sets the
+location again after a restart.
+
+**What the sample saw.** Tilt passed on the first drag (the ball to the
+right read -9.22, 3.01, 1.46, and the sample's bubble floated left, to the
+high side). A position set on the socket showed in the sample within
+the 2.5 s I waited (it asks for updates every second), from the fused
+provider. Both
+came back after the app was killed and restarted. `screenshot` gave the
+sample's 540x1200 PNG (38–51 KB), served as a download named the way
+Android names screenshots.
+
+Seen on the way: two `rotate`s sent back to back left the window flipping
+between portrait and landscape for good (COS-410).
+
 ## What an app sees: the sample app
 
 Not a Phone (`sample/`, 2026-12-20) asks Android about the phone it runs on,

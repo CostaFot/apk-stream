@@ -299,7 +299,7 @@ function render(s) {
     if (!framed) {
       framed = document.createElement('iframe');
       framed.src = s.player; framed.title = `${appName(s)}, running`;
-      framed.allow = 'autoplay; gamepad';
+      framed.allow = 'autoplay; gamepad; geolocation';
       document.querySelector('.phone').appendChild(framed);
     }
     caption.textContent = '';

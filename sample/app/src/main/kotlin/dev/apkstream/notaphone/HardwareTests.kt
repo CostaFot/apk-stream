@@ -28,6 +28,7 @@ import android.os.SystemClock
 import android.os.VibrationEffect
 import android.os.Vibrator
 import android.os.VibratorManager
+import android.view.Surface
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
@@ -66,6 +67,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -98,11 +100,22 @@ fun rememberSensor(type: Int): State<FloatArray?> {
   return reading
 }
 
+// The accelerometer's x and y in the screen's terms as it is now: the sensor
+// reads in the phone's own frame, which stays put when the display turns.
+fun onScreen(v: FloatArray, rotation: Int): Pair<Float, Float> = when (rotation) {
+  Surface.ROTATION_90 -> -v[1] to v[0]
+  Surface.ROTATION_180 -> -v[0] to -v[1]
+  Surface.ROTATION_270 -> v[1] to -v[0]
+  else -> v[0] to v[1]
+}
+
 // 09 Tilt: a spirit level on the accelerometer. A real one never reads the
 // same twice; a made-up one does.
 @Composable
 fun TiltTest() {
   val context = LocalContext.current
+  // The activity starts again when the phone turns, so once is enough.
+  val rotation = LocalView.current.display?.rotation ?: Surface.ROTATION_0
   val has = remember { context.getSystemService(SensorManager::class.java)?.getDefaultSensor(Sensor.TYPE_ACCELEROMETER) != null }
   val a by rememberSensor(Sensor.TYPE_ACCELEROMETER)
   val gyro by rememberSensor(Sensor.TYPE_GYROSCOPE)
@@ -136,7 +149,14 @@ fun TiltTest() {
       when {
         !has -> "There's no accelerometer at all."
         moved -> "It moved. Somebody tipped it."
-        waited -> "Standing bolt upright, perfectly still. Suspiciously still: the same reading every time, from a config file."
+        waited -> {
+          val (x, y) = onScreen(first ?: floatArrayOf(0f, 9.81f, 0f), rotation)
+          when {
+            abs(x) < 0.5f && y > 9.3f -> "Standing bolt upright, perfectly still. Suspiciously still: the same reading every time, from a config file."
+            abs(x) < 0.5f && abs(y) < 0.5f -> "Lying flat, perfectly still. Suspiciously still: the same reading every time."
+            else -> "Tipped over, and perfectly still. Suspiciously still: the same reading every time."
+          }
+        }
         else -> "Tip the phone and watch the bubble."
       },
     )
@@ -149,8 +169,8 @@ fun TiltTest() {
       drawLine(ink.copy(alpha = 0.3f), center - Offset(r, 0f), center + Offset(r, 0f), strokeWidth = 2f)
       drawLine(ink.copy(alpha = 0.3f), center - Offset(0f, r), center + Offset(0f, r), strokeWidth = 2f)
       // The bubble floats to the high side. Upright, that's the top edge.
-      val v = a ?: floatArrayOf(0f, 0f, 9.81f)
-      var p = Offset(v[0], -v[1]) * (r / 9.81f)
+      val (x, y) = onScreen(a ?: floatArrayOf(0f, 0f, 9.81f), rotation)
+      var p = Offset(x, -y) * (r / 9.81f)
       if (p.getDistance() > r * 0.78f) p *= r * 0.78f / p.getDistance()
       drawCircle(Bars[3], r * 0.2f, center + p)
     }

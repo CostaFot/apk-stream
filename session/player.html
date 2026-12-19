@@ -11,24 +11,64 @@
   /* as big as fits, either way up: --ar is the window's width / height */
   #screen { --ar: 0.45; width: min(calc(100vw - 24px), calc((100vh - 130px) * var(--ar)));
             aspect-ratio: var(--ar); background: #000; border-radius: 18px; touch-action: none; }
-  .bar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
-  button { background: #1b1f24; color: #dde3ea; border: 1px solid #2c333b; border-radius: 6px;
-           padding: 5px 12px; font: inherit; cursor: pointer; }
+  .bar { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  button, a.button { background: #1b1f24; color: #dde3ea; border: 1px solid #2c333b; border-radius: 6px;
+           padding: 4px 11px; font: inherit; cursor: pointer; text-decoration: none; }
   button:disabled { opacity: 0.4; cursor: default; }
-  button[aria-pressed="true"] { background: #dde3ea; color: #0d0f12; border-color: #dde3ea; }
-  #out { font-variant-numeric: tabular-nums; max-width: 640px; text-align: center; }
+  button[aria-pressed="true"], button[aria-expanded="true"] { background: #dde3ea; color: #0d0f12; border-color: #dde3ea; }
+  .meta { font-size: 11px; font-variant-numeric: tabular-nums; max-width: 640px; text-align: center; color: #6b747e; }
+  /* Tilt and Location open over the bottom of the screen */
+  #stage { position: relative; }
+  .sheet { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); box-sizing: border-box;
+           width: min(320px, calc(100% - 20px)); padding: 12px; border-radius: 12px; color: #c4ccd5;
+           background: #14181d; border: 1px solid #2c333b; box-shadow: 0 12px 30px -12px #000; }
+  .sheet h2 { font: 600 12px/1.2 system-ui, sans-serif; margin: 0 0 6px; color: #dde3ea; }
+  .sheet p { margin: 0; font-size: 12px; color: #8f99a3; }
+  .sheet a { color: inherit; }
+  .chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 8px 0 0; }
+  .chips button { padding: 2px 9px; font-size: 12px; }
+  .tilt { display: flex; gap: 12px; align-items: center; }
+  #pad { flex: none; width: 128px; height: 128px; touch-action: none; cursor: grab; border-radius: 50%; }
+  #pad:active { cursor: grabbing; }
+  #placeForm { display: flex; gap: 6px; }
+  #where { flex: 1; min-width: 0; background: #0d0f12; color: #dde3ea; border: 1px solid #2c333b;
+           border-radius: 6px; padding: 4px 8px; font: inherit; }
+  #placeNow { margin-top: 8px; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-<canvas id="screen"></canvas>
+<div id="stage">
+  <canvas id="screen"></canvas>
+  <div class="sheet" id="tiltSheet" hidden>
+    <div class="tilt">
+      <canvas id="pad" tabindex="0" aria-label="Which way is down: drag, or use the arrow keys"></canvas>
+      <div>
+        <h2>Tilt</h2>
+        <p>Drag the ball to the side that’s down. At the bottom edge the phone is held upright; in the middle it lies flat.</p>
+        <div class="chips"><button data-tilt="0,1">Upright</button><button data-tilt="0,0">Flat</button></div>
+      </div>
+    </div>
+  </div>
+  <div class="sheet" id="placeSheet" hidden>
+    <h2>Location</h2>
+    <form id="placeForm">
+      <input id="where" placeholder="latitude, longitude" autocomplete="off" spellcheck="false" aria-label="Latitude, longitude">
+      <button>Set</button>
+    </form>
+    <div class="chips" id="places"><button id="mine" hidden>Where I am</button></div>
+    <p id="placeNow"></p>
+  </div>
+</div>
 <div class="bar">
   <button id="back">Back</button>
   <button id="rotate" title="Turn the phone">Rotate</button>
   <button id="night" aria-pressed="false" title="Dark mode">Dark mode</button>
+  <button id="tilt" aria-expanded="false" aria-controls="tiltSheet" title="Tip the phone">Tilt</button>
+  <button id="place" aria-expanded="false" aria-controls="placeSheet" title="Where the phone is">Location</button>
+  <a id="shot" class="button" download title="Save a picture of the screen">Screenshot</a>
   <button id="measure" hidden>Measure latency</button>
-  <span id="stats">connecting…</span>
 </div>
-<div id="out"></div>
+<div class="meta"><span id="stats">connecting…</span> <span id="out"></span></div>
 <script>
 const token = new URLSearchParams(location.search).get('t') || '';
 const canvas = document.getElementById('screen');
@@ -88,6 +128,8 @@ ws.onmessage = ev => {
     if (msg.t === 'size') { rotateBtn.disabled = msg.locked;
                             rotateBtn.title = msg.locked ? 'This app holds its orientation' : 'Turn the phone'; }
     if (msg.t === 'night') { night = msg.on; nightBtn.setAttribute('aria-pressed', night); }
+    if (msg.t === 'tilt') { tilt = { x: msg.x, y: msg.y }; drawPad(); }
+    if (msg.t === 'location') showPlace(msg.lat, msg.lon);
     if (msg.t === 'pong') { const r = pingWaiters.get(msg.c); if (r) { pingWaiters.delete(msg.c); r(performance.now() - msg.c); } }
     return;
   }
@@ -137,11 +179,122 @@ rotateBtn.onclick = () => send({ t: 'rotate' });
 const nightBtn = document.getElementById('night');
 nightBtn.onclick = () => send({ t: 'night', on: !night });
 document.addEventListener('keydown', e => {
+  if (e.target.closest?.('input, #pad')) return;  // typed into the page itself
+  if (e.key === 'Escape' && openSheet()) return;
   if (e.key === 'Escape') send({ t: 'key', k: 'BACK' });
   else if (e.key === 'Backspace') send({ t: 'key', k: 'DEL' });
   else if (e.key === 'Enter') send({ t: 'key', k: 'ENTER' });
   else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) send({ t: 'text', s: e.key });
 });
+
+// Tilt and Location: one sheet open at a time, over the bottom of the screen
+const sheets = { tilt: document.getElementById('tilt'), place: document.getElementById('place') };
+const sheetOf = btn => document.getElementById(btn.getAttribute('aria-controls'));
+// Opens the named sheet, or closes it if it's open, and closes the other.
+// With no name, closes whichever is open and says whether one was.
+function openSheet(name) {
+  let was = false;
+  for (const [n, btn] of Object.entries(sheets)) {
+    const sheet = sheetOf(btn), open = n === name && sheet.hidden;
+    was ||= !sheet.hidden;
+    sheet.hidden = !open; btn.setAttribute('aria-expanded', open);
+  }
+  if (!sheetOf(sheets.tilt).hidden) drawPad();
+  return was;
+}
+sheets.tilt.onclick = () => openSheet('tilt');
+sheets.place.onclick = () => openSheet('place');
+
+// Tilt: the ball sits where down is, in the picture as shown (server.py's
+// Device turns it into the accelerometer's frame). It stays where it's left.
+const pad = document.getElementById('pad'), padCtx = pad.getContext('2d');
+let tilt = { x: 0, y: 1 }, tilting = false, lastTilt = 0, tiltTimer = 0;
+const BALL = 9;
+function drawPad() {
+  const s = pad.clientWidth, dpr = devicePixelRatio || 1, c = padCtx;
+  if (!s) return;
+  if (pad.width !== Math.round(s * dpr)) pad.width = pad.height = Math.round(s * dpr);
+  c.setTransform(dpr, 0, 0, dpr, 0, 0);
+  c.clearRect(0, 0, s, s);
+  const m = s / 2, r = m - BALL - 1;
+  c.strokeStyle = '#2c333b'; c.lineWidth = 1;
+  c.beginPath(); c.arc(m, m, r + BALL, 0, 2 * Math.PI); c.stroke();
+  c.beginPath(); c.moveTo(m - r, m); c.lineTo(m + r, m); c.moveTo(m, m - r); c.lineTo(m, m + r); c.stroke();
+  c.fillStyle = '#f0a020';
+  c.beginPath(); c.arc(m + tilt.x * r, m + tilt.y * r, BALL, 0, 2 * Math.PI); c.fill();
+}
+function setTilt(x, y) {
+  const d = Math.hypot(x, y);
+  if (d > 1) { x /= d; y /= d; }
+  tilt = { x, y }; drawPad();
+  // about 30 a second while dragging, and always the last one
+  clearTimeout(tiltTimer);
+  const go = () => { lastTilt = performance.now(); send({ t: 'tilt', ...tilt }); };
+  const wait = 33 - (performance.now() - lastTilt);
+  if (wait <= 0) go(); else tiltTimer = setTimeout(go, wait);
+}
+function tiltAt(e) {
+  const b = pad.getBoundingClientRect(), r = b.width / 2 - BALL - 1;
+  setTilt((e.clientX - b.left - b.width / 2) / r, (e.clientY - b.top - b.height / 2) / r);
+}
+pad.addEventListener('pointerdown', e => { tilting = true; pad.setPointerCapture(e.pointerId); tiltAt(e); });
+pad.addEventListener('pointermove', e => { if (tilting) tiltAt(e); });
+pad.addEventListener('pointerup', () => { tilting = false; });
+pad.addEventListener('pointercancel', () => { tilting = false; });
+pad.addEventListener('keydown', e => {
+  const step = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] }[e.key];
+  if (e.key === 'Escape') { openSheet(); sheets.tilt.focus(); return; }
+  if (!step) return;
+  e.preventDefault();
+  setTilt(tilt.x + step[0] / 10, tilt.y + step[1] / 10);
+});
+document.querySelectorAll('[data-tilt]').forEach(b => {
+  b.onclick = () => setTilt(...b.dataset.tilt.split(',').map(Number));
+});
+
+// Location: a typed position, a few cities, or the browser's own
+const placeNow = document.getElementById('placeNow'), where = document.getElementById('where');
+const PLACES = [['London', 51.5074, -0.1278], ['New York', 40.7128, -74.006], ['Tokyo', 35.6762, 139.6503],
+                ['Sydney', -33.8688, 151.2093], ['São Paulo', -23.5505, -46.6333]];
+for (const [name, lat, lon] of PLACES) {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = name;
+  b.onclick = () => send({ t: 'location', lat, lon });
+  document.getElementById('places').appendChild(b);
+}
+function showPlace(lat, lon) {
+  const f = v => v.toFixed(5).replace('-', '−'), a = document.createElement('a');
+  a.href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=11/${lat}/${lon}`;
+  a.target = '_blank'; a.rel = 'noopener'; a.textContent = `${f(lat)}, ${f(lon)}`;
+  placeNow.replaceChildren('The phone is at ', a, '.');
+}
+document.getElementById('placeForm').onsubmit = e => {
+  e.preventDefault();
+  const n = where.value.match(/-?\d+(?:\.\d+)?/g)?.map(Number) || [];
+  if (n.length !== 2 || Math.abs(n[0]) > 90 || Math.abs(n[1]) > 180)
+    return placeNow.replaceChildren('That needs a latitude and a longitude, as in 51.5074, -0.1278.');
+  send({ t: 'location', lat: n[0], lon: n[1] });
+  where.value = '';
+};
+where.addEventListener('keydown', e => { if (e.key === 'Escape') { openSheet(); sheets.place.focus(); } });
+const mine = document.getElementById('mine');
+mine.hidden = !(navigator.geolocation && isSecureContext);
+mine.onclick = () => {
+  placeNow.replaceChildren('Asking your browser…');
+  navigator.geolocation.getCurrentPosition(
+    p => send({ t: 'location', lat: p.coords.latitude, lon: p.coords.longitude }),
+    err => placeNow.replaceChildren(`Your browser didn’t say (${err.message || 'refused'}).`),
+    { timeout: 15000, maximumAge: 60000 });
+};
+
+// Screenshot: the app's own picture from apksim, not the video's
+const shot = document.getElementById('shot');
+shot.href = `/screenshot?t=${encodeURIComponent(token)}`;
+shot.onclick = () => {  // named by the time here, not the phone's (UTC)
+  const d = new Date(), p = (n, w = 2) => String(n).padStart(w, '0');
+  const at = `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}`;
+  shot.href = `/screenshot?t=${encodeURIComponent(token)}&at=${at}`;
+};
 
 // latency: needs the probe app (black, white while touched). It taps the
 // middle of the screen 20 times, so only with &probe=1 in the URL.

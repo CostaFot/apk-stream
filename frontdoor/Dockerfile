@@ -18,7 +18,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certifi
     && rm -rf /tmp/cli && railway --version
 
 WORKDIR /app
-COPY frontdoor.py backends.py agent.py phonetools.py index.html og.png ./
+COPY frontdoor.py backends.py agent.py phonetools.py index.html qa.html og.png ./
+# The QA page's pictures
+COPY qa/ ./qa/
 # The samples (SAMPLES in frontdoor.py). A split set's folder comes along too,
 # though a phone installs it from the checkpoint, where refresh.sh puts it.
 COPY samples/ ./samples/

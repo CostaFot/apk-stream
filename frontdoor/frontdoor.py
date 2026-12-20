@@ -617,23 +617,28 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
-        if path == "/" or re.fullmatch(r"/s/[\w-]+", path):
+        if path in ("/", "/qa") or re.fullmatch(r"/s/[\w-]+", path):
             # Share previews want absolute URLs. Host comes from the visitor,
             # so only a plain one goes into the page.
             origin = agent.base_url(self)
             if not re.fullmatch(r"https?://[\w.:\[\]-]+", origin):
                 origin = ""
-            body = (HERE / "index.html").read_bytes().replace(b"__ORIGIN__", origin.encode())
+            page = "qa.html" if path == "/qa" else "index.html"     # /qa: how agents test an app
+            body = (HERE / page).read_bytes().replace(b"__ORIGIN__", origin.encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
             self.wfile.write(body)
-        elif path == "/og.png":
-            body = (HERE / "og.png").read_bytes()
+        elif path == "/og.png" or re.fullmatch(r"/qa/[\w-]+\.(webp|png)", path):
+            # og.png, and the QA page's pictures (qa/)
+            file = HERE / path[1:]
+            if not file.is_file():
+                return self._json(404, {"error": "not found"})
+            body = file.read_bytes()
             self.send_response(200)
-            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Type", "image/png" if path.endswith(".png") else "image/webp")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "public, max-age=86400")
             self.end_headers()

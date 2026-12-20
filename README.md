@@ -87,6 +87,7 @@ take over. Without a key, it gets the sample, with no internet.
 
 Three agents test your APK at the same time, a device each, and leave one comment on
 the pull request: every bug with its steps, the log lines, and which agents saw it.
+[How it works](https://apk-stream.costafotiadis.com/qa), with pictures.
 
 ```yaml
 jobs:

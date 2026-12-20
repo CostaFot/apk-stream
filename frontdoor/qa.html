@@ -1,0 +1,1131 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>QA · apk-stream</title>
+<meta name="description" content="Testing Android apps on CI with agents: a device and a markdown file each, on a cheap runner.">
+<meta property="og:title" content="QA · apk-stream">
+<meta property="og:description" content="Testing Android apps on CI with agents: a device and a markdown file each, on a cheap runner.">
+<meta property="og:type" content="website">
+<meta property="og:url" content="__ORIGIN__/qa">
+<!-- shot: the scene below at ?at=24, headless Chromium at 2x (1360 wide), cropped to 1200x630 -->
+<meta property="og:image" content="__ORIGIN__/qa/og.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect x='6' y='1' width='20' height='30' rx='5' fill='%230d0f12'/%3E%3Crect x='8.5' y='5' width='15' height='22' rx='2' fill='%23c5d1cf'/%3E%3Ccircle cx='16' cy='3' r='1' fill='%23f0a020'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script defer src="https://umami-production-ed35.up.railway.app/script.js" data-website-id="10f62f4e-53ec-474f-87e4-1dcdc5ef4409" data-domains="apk-stream.costafotiadis.com"></script>
+<style>
+  /* The front page's bench: the same mat, bezel and LEDs (index.html). */
+  :root {
+    --mat: #c5d1cf; --mat-line: #b5c3c0; --ink: #14201e; --muted: #4f605d;
+    --bezel: #0d0f12; --screen-ink: #aebbb8; --paper: #e4ebea;
+    --slip: #f3f0e6;         /* Not a Phone's own paper */
+    --amber: #f0a020; --green: #3ccf7a; --red: #ff5a3c;
+    --mono: "Martian Mono", ui-monospace, monospace;
+    --sans: "Instrument Sans", system-ui, sans-serif;
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; }
+  body {
+    margin: 0; color: var(--ink); font: 17px/1.55 var(--sans);
+    background-color: var(--mat);
+    background-image: linear-gradient(var(--mat-line) 1px, transparent 1px),
+      linear-gradient(90deg, var(--mat-line) 1px, transparent 1px);
+    background-size: 24px 24px; background-position: -1px -1px;
+  }
+  a { color: inherit; text-underline-offset: 3px; }
+  :focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
+  .wrap { max-width: 1128px; margin: 0 auto; padding: 0 28px; }
+  header.top {
+    display: flex; justify-content: space-between; align-items: baseline; gap: 16px; flex-wrap: wrap;
+    padding: 18px 28px 0; font-family: var(--mono);
+  }
+  .mark { font-size: 15px; font-weight: 500; letter-spacing: -0.02em; text-decoration: none; }
+  .mark span { color: var(--muted); }
+  header.top nav { font-size: 11px; color: var(--muted); }
+  header.top nav a { text-decoration: none; }
+  header.top nav a:hover { color: var(--ink); text-decoration: underline; }
+
+  .eyebrow { font: 500 11px var(--mono); text-transform: uppercase; letter-spacing: 0.08em; color: var(--muted); margin: 0 0 12px; }
+  h1 { font: 600 clamp(36px, 5.4vw, 62px)/1.04 var(--sans); letter-spacing: -0.035em; margin: 0; text-wrap: balance; }
+  h2 { font: 600 clamp(26px, 3.2vw, 34px)/1.12 var(--sans); letter-spacing: -0.025em; margin: 0 0 12px; }
+  h3 { font: 600 18px/1.3 var(--sans); letter-spacing: -0.01em; margin: 0 0 6px; }
+  p { margin: 0 0 14px; }
+  .intro { max-width: 38em; }
+  .fine { font-size: 13px; color: var(--muted); }
+  code, pre, kbd { font-family: var(--mono); }
+  p code, li code, td code, dt code { font-size: 0.78em; background: #14201e12; padding: 2px 5px; border-radius: 4px; }
+  .hero { padding-top: 44px; }
+  .block { margin-top: 104px; }
+
+  /* dark panels: terminals and files of code */
+  .term {
+    background: var(--bezel); color: #c9d4d1; border-radius: 12px; padding: 14px 16px;
+    font: 12px/1.75 var(--mono); overflow-x: auto; margin: 0;
+    box-shadow: 0 1px 0 #ffffff33 inset, 0 14px 30px -18px #0d0f1299;
+  }
+  .term .c { color: #6f7c7a; } .term .k { color: #8fb4ad; } .term .hl { color: var(--amber); } .term .p { color: #5d6a68; user-select: none; }
+  .tabs { display: flex; gap: 4px; flex-wrap: wrap; margin: 0 0 10px; }
+  .tabs button {
+    font: 500 11px var(--mono); color: var(--muted); background: transparent; border: 0; border-radius: 7px;
+    padding: 7px 10px; cursor: pointer; box-shadow: inset 0 0 0 1px #14201e30;
+  }
+  .tabs button:hover { color: var(--ink); background: #14201e0d; }
+  .tabs button[aria-selected="true"] { color: #f2f5f4; background: var(--ink); box-shadow: none; }
+
+  /* ---------- the bench ---------- */
+  .bench { margin-top: 34px; }
+  .rail { display: flex; gap: 8px; align-items: stretch; margin-bottom: 22px; }
+  .rail .stage {
+    position: relative; flex: 1 1 0; text-align: left; cursor: pointer; background: transparent; border: 0;
+    border-top: 2px solid #14201e26; padding: 9px 2px 0; font: 500 11px/1.4 var(--mono); color: var(--muted);
+  }
+  .rail .stage i { position: absolute; left: 0; top: -2px; height: 2px; width: calc(var(--p, 0) * 100%); background: var(--ink); }
+  .rail .stage b { font-weight: 500; margin-right: 6px; color: #14201e80; }
+  .rail .stage u { display: none; text-decoration: none; }
+  .rail .stage[aria-current="step"] { color: var(--ink); }
+  .rail .stage[aria-current="step"] b { color: var(--amber); }
+  .rail .pp {
+    flex: none; align-self: flex-start; font: 500 11px var(--mono); color: var(--ink); background: transparent; border: 0;
+    box-shadow: inset 0 0 0 1px #14201e40; border-radius: 7px; padding: 6px 10px; cursor: pointer; min-width: 62px;
+  }
+  .stagegrid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)) 300px; gap: 14px 22px; align-items: start; }
+  .feed { grid-column: 1 / 4; position: relative; height: 40px; }
+  .feed .chip {
+    position: absolute; left: 0; top: 4px; z-index: 1; font: 500 11px var(--mono); color: #f2f5f4; background: var(--ink);
+    border-radius: 6px; padding: 5px 9px; opacity: 0; transform: translateX(-10px); transition: opacity .3s, transform .3s;
+  }
+  .feed .chip small { font-size: 10px; color: #9fb0ac; margin-left: 6px; }
+  .feed .line { position: absolute; left: 40px; right: 16.66%; top: 17px; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .7s ease-in-out .2s; }
+  .feed .drop { position: absolute; top: 17px; width: 2px; height: 23px; margin-left: -1px; background: var(--ink); transform: scaleY(0); transform-origin: top; transition: transform .25s ease-in; }
+  .feed .drop:nth-of-type(1) { left: 16.66%; transition-delay: .45s; }
+  .feed .drop:nth-of-type(2) { left: 50%; transition-delay: .65s; }
+  .feed .drop:nth-of-type(3) { left: 83.33%; transition-delay: .9s; }
+  .bench.fed .chip { opacity: 1; transform: none; }
+  .bench.fed .line { transform: scaleX(1); }
+  .bench.fed .drop { transform: scaleY(1); }
+
+  .lane { min-width: 0; display: grid; gap: 10px; grid-row: 2 / span 3; grid-template-rows: subgrid; }
+  .slip {
+    position: relative; background: var(--slip); padding: 14px 13px 11px; border-radius: 2px;
+    font: 10.5px/1.6 var(--mono); color: #4a4f47; box-shadow: 0 1px 2px #0d0f1230, 0 8px 16px -12px #0d0f1280;
+  }
+  .lane:nth-child(odd) .slip { transform: rotate(-0.5deg); }
+  .lane:nth-child(even) .slip { transform: rotate(0.4deg); }
+  .slip::before { content: ""; position: absolute; top: -6px; left: 50%; width: 46px; height: 13px; margin-left: -23px; background: #f0a020b8; transform: rotate(-2deg); }
+  .slip b { display: block; font-weight: 500; color: var(--ink); margin-bottom: 1px; }
+  .slip i { display: block; font: 500 9px var(--mono); font-style: normal; text-transform: uppercase; letter-spacing: 0.08em; color: #8a8c7c; margin-bottom: 5px; }
+  .slip span { display: block; }
+  .bay { height: 348px; display: grid; place-items: center; }
+  .dev {
+    position: relative; background: var(--bezel); padding: 10px 7px 7px; border-radius: 19px;
+    box-shadow: 0 1px 0 #ffffff55 inset, 0 16px 30px -16px #0d0f12b0, 0 2px 5px #0d0f1240;
+  }
+  .led { position: absolute; top: 3px; left: 50%; width: 5px; height: 5px; margin-left: -2.5px; border-radius: 50%; background: #2a3036; }
+  .led[data-s="starting"] { background: var(--amber); box-shadow: 0 0 6px var(--amber); animation: blink 1.2s steps(2, jump-none) infinite; }
+  .led[data-s="ready"] { background: var(--green); box-shadow: 0 0 6px var(--green); }
+  .led[data-s="crashed"] { background: var(--red); box-shadow: 0 0 6px var(--red); }
+  @keyframes blink { 50% { opacity: 0.25; } }
+  .scr { position: relative; width: 150px; height: 334px; background: #000; border-radius: 12px; overflow: hidden; transition: width .5s cubic-bezier(.6,0,.2,1), height .5s cubic-bezier(.6,0,.2,1); }
+  .scr img { position: absolute; inset: 0; width: 100%; height: 100%; display: block; opacity: 0; transition: opacity .28s; }
+  .scr img.on { opacity: 1; }
+  .boot { position: absolute; inset: 0; margin: 0; padding: 14px 9px; list-style: none; font: 8.5px/1.8 var(--mono); color: var(--screen-ink); }
+  .boot li { display: grid; grid-template-columns: 3.4em 1fr; gap: 0 5px; animation: in .16s ease-out; }
+  .boot .t { color: #5d6a68; text-align: right; }
+  .boot .ok { color: var(--green); }
+  @keyframes in { from { opacity: 0; transform: translateY(2px); } }
+  .ring { position: absolute; width: 26px; height: 26px; margin: -13px 0 0 -13px; border-radius: 50%; border: 2px solid var(--amber); background: #f0a02040; pointer-events: none; animation: ring .7s ease-out forwards; z-index: 2; }
+  @keyframes ring { from { transform: scale(.3); opacity: 1; } 60% { opacity: 1; } to { transform: scale(1.5); opacity: 0; } }
+  .meter { display: flex; justify-content: space-between; gap: 8px; font: 500 11px var(--mono); color: var(--muted); font-variant-numeric: tabular-nums; }
+  .meter b { font-weight: 500; color: var(--ink); }
+  @keyframes pop { from { opacity: 0; transform: translateY(-6px) scale(.97); } }
+  .sev { font: 500 10px var(--mono); text-transform: uppercase; letter-spacing: .05em; margin-right: 6px; padding: 1px 5px; border-radius: 4px; background: #14201e18; }
+  .sev.crash { background: var(--red); color: #fff; } .sev.minor { background: var(--amber); color: #2a1c00; }
+
+  .out { grid-column: 4; grid-row: 1 / span 4; align-self: center; position: relative; }
+  .out::before { content: ""; position: absolute; left: -22px; top: 50%; width: 22px; height: 2px; background: var(--ink); transform: scaleX(0); transform-origin: left; transition: transform .4s; }
+  .bench.merged .out::before { transform: scaleX(1); }
+  .slot { border: 1.5px dashed #14201e55; border-radius: 12px; padding: 18px; min-height: 330px; display: grid; }
+  .slot .wait { place-self: center; font: 11px var(--mono); color: var(--muted); text-align: center; }
+  .report { display: none; }
+  .bench.merged .slot { border-style: solid; border-color: transparent; background: var(--paper); box-shadow: 0 16px 34px -18px #0d0f1299, inset 0 0 0 1px #14201e22; }
+  .bench.merged .wait { display: none; }
+  .bench.merged .report { display: block; animation: pop .4s cubic-bezier(.3,1.3,.6,1); }
+  .report h3 { font-size: 17px; margin-bottom: 10px; }
+  .report ul { margin: 0 0 12px; padding: 0; list-style: none; display: grid; gap: 8px; font-size: 13px; line-height: 1.35; }
+  .report li small { display: block; font: 10px var(--mono); color: var(--muted); margin-top: 2px; }
+  .report .sum { font: 500 11px/1.7 var(--mono); color: var(--muted); border-top: 1px solid #14201e22; padding-top: 10px; margin: 0; }
+  .report .sum b { color: var(--ink); font-weight: 500; }
+
+  /* ---------- why now ---------- */
+  .why { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; margin-top: 26px; }
+  .card { background: var(--paper); border-radius: 12px; padding: 20px 20px 18px; box-shadow: inset 0 0 0 1px #14201e1f; display: flex; flex-direction: column; }
+  .card p { font-size: 15.5px; }
+  .card .term { margin-top: auto; font-size: 10.5px; padding: 11px 12px; }
+  .nots { display: flex; flex-wrap: wrap; gap: 6px; margin: 2px 0 16px; padding: 0; list-style: none; font: 500 11px var(--mono); }
+  .nots li { padding: 3px 8px; border-radius: 5px; box-shadow: inset 0 0 0 1px #14201e45; color: var(--muted); text-decoration: line-through; text-decoration-color: var(--red); text-decoration-thickness: 2px; }
+  .nots.needs li { text-decoration: none; color: var(--ink); }
+  .nums { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: auto 0 0; padding: 0; list-style: none; }
+  .nums li { font: 11px/1.4 var(--mono); color: var(--muted); }
+  .nums b { display: block; font: 600 22px/1.1 var(--sans); letter-spacing: -0.02em; color: var(--ink); }
+
+  .look { display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 44px; align-items: center; margin-top: 44px; }
+  .look .scr { width: 198px; height: 440px; transition: none; }
+  .look .scr img { opacity: 1; }
+  .pin, .lines b { display: inline-grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--amber); color: #14201e; font: 600 11px var(--mono); }
+  .pin { position: absolute; margin: -10px 0 0 -10px; box-shadow: 0 0 0 3px #f0a02045; z-index: 2; }
+  .lookside { max-width: 520px; }
+  .lookside .intro { margin: 0 0 10px; }
+  .lines { margin: 0 0 22px; padding: 12px 16px; list-style: none; background: var(--bezel); border-radius: 12px; font: 13px/2.1 var(--mono); color: #e6ecea; box-shadow: 0 14px 30px -18px #0d0f1299; }
+  .lines li { position: relative; padding-left: 30px; }
+  .lines b { position: absolute; left: 0; top: 0.5em; }
+  .lines li.head { color: #5d6a68; }
+  .lines.say li { padding-left: 0; }
+  .lines .kind { color: #8fb4ad; } .lines .at { color: var(--amber); }
+
+  /* ---------- the runner ---------- */
+  .runner { position: relative; margin-top: 34px; border: 1.5px solid #14201e66; border-radius: 16px; padding: 34px 22px 22px; background: #c9d5d3aa; }
+  .runner::before, .runner::after { content: ""; position: absolute; inset: 0; border: 1.5px solid #14201e30; border-radius: 16px; z-index: -1; }
+  .runner::before { transform: translate(9px, 9px); } .runner::after { transform: translate(18px, 18px); border-color: #14201e1c; }
+  .runner > .tag { position: absolute; top: -11px; left: 18px; background: var(--ink); color: #f2f5f4; font: 500 11px var(--mono); padding: 3px 9px; border-radius: 5px; }
+  .runner > .times { position: absolute; bottom: -34px; right: 0; font: 500 11px var(--mono); color: var(--muted); }
+  .chain { display: grid; grid-template-columns: minmax(0, 1fr) 84px minmax(0, 1fr) 84px minmax(0, 1fr) 84px minmax(0, 1.1fr); align-items: center; }
+  .node { background: var(--paper); border-radius: 10px; padding: 14px 14px 12px; box-shadow: inset 0 0 0 1px #14201e26; min-width: 0; align-self: stretch; }
+  .node h3 { font-size: 15px; }
+  .node p, .node li { font-size: 13px; line-height: 1.45; color: var(--muted); margin: 0; }
+  .node ul { margin: 0; padding: 0; list-style: none; display: grid; gap: 5px; }
+  .node.files { background: var(--slip); border-radius: 2px; box-shadow: 0 1px 2px #0d0f1230; }
+  .node.files li b, .node .mono { font: 500 11px var(--mono); color: var(--ink); }
+  .node.files li b { display: block; }
+  .node.dark { background: var(--bezel); box-shadow: 0 1px 0 #ffffff40 inset; }
+  .node.dark h3 { color: #e6ecea; } .node.dark p { color: #93a09d; }
+  .stack li { font: 500 11px var(--mono); color: #c9d4d1; background: #1b2025; border-radius: 6px; padding: 6px 8px; }
+  .stack li small { display: block; font: 400 10px/1.5 var(--mono); color: #7f8c89; }
+  .stack li.app { box-shadow: inset 2px 0 0 var(--green); }
+  .toollist { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 8px; }
+  .toollist span { font: 500 10px var(--mono); color: var(--ink); background: #14201e12; border-radius: 4px; padding: 2px 5px; }
+  .wire { position: relative; height: 44px; }
+  .wire::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; height: 2px; margin-top: -1px; background: #14201e70; }
+  .wire em { position: absolute; left: 0; right: 0; text-align: center; font: 500 9.5px var(--mono); font-style: normal; color: var(--muted); }
+  .wire em:first-of-type { top: -6px; } .wire em:last-of-type { bottom: -8px; }
+  .wire i { position: absolute; top: 50%; width: 8px; height: 8px; margin: -4px 0 0 -4px; border-radius: 50%; background: var(--amber); animation: go 2.4s linear infinite; }
+  .wire i.back { background: var(--green); animation-name: back; }
+  .wire.one i.back { display: none; }
+  @keyframes go { 0% { left: 0; opacity: 0; } 8% { opacity: 1; } 42% { left: 100%; opacity: 1; } 46%, 100% { left: 100%; opacity: 0; } }
+  @keyframes back { 0%, 50% { left: 100%; opacity: 0; } 58% { opacity: 1; } 92% { left: 0; opacity: 1; } 96%, 100% { left: 0; opacity: 0; } }
+  .wire:nth-of-type(4) i { animation-delay: .25s; } .wire:nth-of-type(6) i { animation-delay: .5s; }
+  .legend { display: flex; gap: 18px; flex-wrap: wrap; margin: 16px 0 0; font: 11px var(--mono); color: var(--muted); }
+  .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px; background: var(--amber); }
+  .legend i.g { background: var(--green); }
+
+  /* ---------- the device, from scratch ---------- */
+  .scratch { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 34px; margin-top: 26px; align-items: start; }
+  .recipe { margin: 0; padding: 0; list-style: none; counter-reset: r; display: grid; gap: 14px; }
+  .recipe li { counter-increment: r; display: grid; grid-template-columns: 30px minmax(0, 1fr); gap: 0 10px; }
+  .recipe li::before { content: counter(r); grid-row: 1 / 4; font: 500 12px var(--mono); width: 24px; height: 24px; border-radius: 50%; background: var(--ink); color: #f2f5f4; display: grid; place-items: center; margin-top: 1px; }
+  .recipe h3 { font-size: 16.5px; margin: 0 0 2px; }
+  .recipe p { font-size: 14.5px; color: var(--muted); margin: 0 0 7px; }
+  .recipe pre { margin: 0; font: 10.5px/1.7 var(--mono); background: #14201e12; border-radius: 7px; padding: 8px 10px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .recipe pre b { font-weight: 500; background: #f0a02055; border-radius: 3px; padding: 1px 3px; }
+  .short h3 { margin-bottom: 10px; }
+  .short .nums { margin: 18px 0 14px; }
+
+  /* ---------- markdown ---------- */
+  .md { display: grid; grid-template-columns: minmax(0, 5fr) minmax(0, 6fr); gap: 40px; margin-top: 8px; align-items: start; }
+  .sheet { position: relative; background: var(--slip); border-radius: 2px; padding: 24px 24px 20px; min-height: 250px; box-shadow: 0 1px 2px #0d0f1230, 0 18px 30px -20px #0d0f12a0; transform: rotate(0.3deg); }
+  .sheet::before { content: ""; position: absolute; top: -7px; left: 50%; width: 70px; height: 15px; margin-left: -35px; background: #f0a020b8; transform: rotate(-1.5deg); }
+  .sheet .name { font: 500 11px var(--mono); color: #7a7d70; margin: 0 0 12px; }
+  .sheet pre { margin: 0; font: 12px/1.75 var(--mono); color: #3d423b; white-space: pre-wrap; }
+  .sheet pre b { color: var(--ink); font-weight: 500; }
+  .md .term { margin-top: 18px; }
+
+  /* ---------- the comment, as GitHub draws it ---------- */
+  .gh { margin-top: 24px; background: #fff; color: #1f2328; border: 1px solid #d1d9e0; border-radius: 8px; overflow: hidden;
+        font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif; box-shadow: 0 22px 40px -26px #0d0f12a0; }
+  .gh-head { display: flex; gap: 8px; align-items: center; padding: 8px 16px; background: #f6f8fa; border-bottom: 1px solid #d1d9e0; color: #59636e; font-size: 14px; flex-wrap: wrap; }
+  .gh-head b { color: #1f2328; }
+  .gh-head .bot { font-size: 12px; border: 1px solid #d1d9e0; border-radius: 2em; padding: 0 7px; }
+  .gh-head a { margin-left: auto; font-size: 12px; }
+  .gh-body { padding: 16px; overflow-x: auto; }
+  .gh-body h2 { font-family: inherit; font-size: 21px; line-height: 1.25; letter-spacing: 0; margin: 0 0 16px; padding-bottom: 7px; border-bottom: 1px solid #d1d9e0b3; }
+  .gh-body h3 { font-family: inherit; font-size: 17.5px; line-height: 1.25; letter-spacing: 0; margin: 24px 0 16px; }
+  .gh-body p, .gh-body ul, .gh-body ol, .gh-body table, .gh-body pre, .gh-body details { margin: 0 0 16px; }
+  .gh-body ul, .gh-body ol { padding-left: 2em; }
+  .gh-body li + li { margin-top: 4px; }
+  .gh-body table { border-collapse: collapse; display: block; overflow: auto; width: max-content; max-width: 100%; }
+  .gh-body th, .gh-body td { border: 1px solid #d1d9e0; padding: 6px 13px; text-align: left; }
+  .gh-body tr:nth-child(2n) td { background: #f6f8fa; }
+  .gh-body pre { background: #f6f8fa; border-radius: 6px; padding: 16px; overflow: auto; font: 12px/1.45 ui-monospace, SFMono-Regular, Menlo, monospace; white-space: pre; }
+  .gh-body pre code { font: inherit; }
+  .gh-body summary { cursor: pointer; }
+  .gh-body details[open] > summary { margin-bottom: 16px; }
+  .gh-body sub { font-size: 12px; }
+  .gh-body a { color: #0969da; }
+
+  /* ---------- what a run takes ---------- */
+  .takes { display: flex; gap: 34px; align-items: baseline; flex-wrap: wrap; margin: 20px 0 22px; }
+  .takes b { font: 600 clamp(34px, 5vw, 54px)/1 var(--sans); letter-spacing: -0.035em; }
+  .takes span { font: 11px var(--mono); color: var(--muted); display: block; margin-top: 6px; }
+  .gantt { display: grid; grid-template-columns: 76px minmax(0, 1fr) 48px; gap: 8px 12px; align-items: center; font: 11px var(--mono); }
+  .gantt .track { position: relative; height: 26px; background: #14201e10; border-radius: 5px; }
+  .gantt .seg { position: absolute; top: 0; bottom: 0; border-radius: 5px; padding: 0 7px; display: flex; align-items: center; overflow: hidden; white-space: nowrap; color: #1c1300; font-weight: 500; }
+  .seg.dev { background: var(--amber); } .seg.agent { background: var(--green); color: #05230f; } .seg.rep { background: var(--ink); }
+  .gantt .axis { position: relative; height: 16px; color: var(--muted); }
+  .gantt .axis span { position: absolute; transform: translateX(-50%); }
+  .gantt .axis span:first-child { transform: none; } .gantt .axis span:last-child { transform: translateX(-100%); }
+  .gantt .cost { color: var(--muted); } .gantt .cost b { color: var(--ink); font-weight: 500; }
+  .key { display: flex; gap: 18px; flex-wrap: wrap; margin: 16px 0 12px; font: 11px var(--mono); color: var(--muted); }
+  .key i { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 6px; vertical-align: -1px; }
+
+  /* ---------- add it ---------- */
+  .add { display: grid; grid-template-columns: minmax(0, 6fr) minmax(0, 5fr); gap: 40px; margin-top: 18px; align-items: start; }
+  .goes { font-size: 15px; margin: 12px 0 0; }
+  .dials { margin: 0; display: grid; grid-template-columns: max-content minmax(0, 1fr); gap: 9px 14px; font-size: 15px; }
+  .dials dt { font: 500 11px/2.1 var(--mono); } .dials dd { margin: 0; }
+  .parts { margin-top: 44px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+  .parts .card { padding: 16px; } .parts .card p { font-size: 14px; margin: 0; }
+  .parts h3 { font-size: 15.5px; }
+
+  .isnt { margin: 18px 0 0; padding: 0; list-style: none; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 22px; }
+  .isnt li { border-top: 2px solid var(--ink); padding-top: 12px; font-size: 15.5px; }
+  .isnt b { display: block; font-weight: 600; font-size: 17px; }
+
+  footer {
+    display: flex; justify-content: space-between; gap: 8px 20px; flex-wrap: wrap; margin-top: 110px; padding: 0 28px 22px;
+    font: 11px var(--mono); color: var(--muted);
+  }
+  footer .links { display: flex; gap: 8px 20px; flex-wrap: wrap; }
+  footer a { text-decoration: none; } footer a:hover { color: var(--ink); text-decoration: underline; }
+  .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+  @media (max-width: 1060px) {
+    .stagegrid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+    .out { grid-column: 1 / -1; grid-row: auto; margin-top: 10px; }
+    .out::before { left: 50%; top: -24px; width: 2px; height: 24px; transform: scaleY(0); transform-origin: top; }
+    .bench.merged .out::before { transform: scaleY(1); }
+    .slot { min-height: 0; }
+    .report ul { grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+    .chain { grid-template-columns: minmax(0, 1fr); }
+    .wire { height: 54px; width: 2px; margin: 0 auto; }
+    .wire::before { left: 0; right: 0; top: 0; bottom: 0; height: auto; margin: 0; }
+    .wire em { left: 14px; right: auto; white-space: nowrap; } .wire em:first-of-type { top: 8px; } .wire em:last-of-type { bottom: 8px; }
+    .wire i { left: 50% !important; animation-name: god; } .wire i.back { animation-name: backd; }
+    @keyframes god { 0% { top: 0; opacity: 0; } 8% { opacity: 1; } 42% { top: 100%; opacity: 1; } 46%, 100% { top: 100%; opacity: 0; } }
+    @keyframes backd { 0%, 50% { top: 100%; opacity: 0; } 58% { opacity: 1; } 92% { top: 0; opacity: 1; } 96%, 100% { top: 0; opacity: 0; } }
+    .parts { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  }
+  @media (max-width: 860px) {
+    .why, .scratch, .md, .add, .isnt { grid-template-columns: minmax(0, 1fr); }
+    .block { margin-top: 80px; }
+    .gantt { grid-template-columns: 62px minmax(0, 1fr); } .gantt .cost { grid-column: 2; margin: -4px 0 6px; } .gantt .cost.blank { display: none; }
+  }
+  @media (max-width: 720px) {
+    body { font-size: 16px; }
+    .wrap { padding: 0 18px; } header.top, footer { padding-inline: 18px; }
+    .hero { padding-top: 36px; }
+    .rail .stage span { display: none; } .rail .stage u { display: inline; }
+    .gantt .axis span:nth-child(5) { display: none; }
+    .stagegrid { grid-template-columns: minmax(0, 1fr); gap: 22px; }
+    .feed { display: none; }
+    .lane { grid-template-columns: 128px minmax(0, 1fr); grid-template-rows: none; grid-row: auto; gap: 8px 14px; align-items: start; }
+    .lane .bay { grid-row: 1 / 3; height: 262px; }
+    .report ul { grid-template-columns: minmax(0, 1fr); }
+    .look { grid-template-columns: minmax(0, 1fr); justify-items: center; gap: 26px; } .lookside { width: 100%; }
+    .lines { font-size: 12px; line-height: 1.6; } .lines li { margin: 5px 0; } .lines b { top: 0; }
+    .parts { grid-template-columns: minmax(0, 1fr); }
+    .runner > .times { position: static; display: block; margin-top: 14px; }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *, *::after, *::before { animation: none !important; transition: none !important; }
+    .wire i { display: none; }
+    html { scroll-behavior: auto; }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <a class="mark" href="/">apk-stream<span> / qa</span></a>
+  <nav><a href="/">Run an APK in a tab →</a></nav>
+</header>
+
+<main class="wrap">
+<section class="hero">
+  <p class="eyebrow">QA</p>
+  <h1>Testing apps on CI with agents</h1>
+
+  <!-- shot: a rendered scene, not a recording. The screens are real: Not a Phone on a staging
+       device through /mcp, 2026-12-20, the three charters' moves done by hand. The bugs, counts, times and costs are
+       those of run 50663754785 (pull request 2). -->
+  <div class="bench" id="bench">
+    <p class="sr">An APK goes to three devices. Three agents, each with a markdown file (features, layouts,
+      stability), test it for three minutes and report 12 bugs, which become one report of 9.</p>
+    <div class="rail" aria-label="The run, step by step">
+      <button class="stage" data-stage="0"><i></i><b>1</b><span>An APK goes in</span><u>APK</u></button>
+      <button class="stage" data-stage="1"><i></i><b>2</b><span>A device each</span><u>Devices</u></button>
+      <button class="stage" data-stage="2"><i></i><b>3</b><span>Three minutes of testing</span><u>Testing</u></button>
+      <button class="stage" data-stage="3"><i></i><b>4</b><span>One report</span><u>Report</u></button>
+      <button class="pp" id="pp" aria-label="Pause the scene">Pause</button>
+    </div>
+    <div class="stagegrid">
+      <div class="feed"><span class="chip">app.apk<small>1.2 MB</small></span><span class="line"></span>
+        <span class="drop"></span><span class="drop"></span><span class="drop"></span></div>
+
+      <article class="lane" data-lane="features">
+        <div class="slip"><b>features.md</b><i>Testing instructions</i><span>Open every screen and check that it does what it says.</span></div>
+        <div class="bay"><div class="dev"><i class="led"></i><div class="scr"><ol class="boot" aria-hidden="true"></ol></div></div></div>
+        <div class="meter"><span><b class="clock">0:00</b> of 3:00</span><span class="count"></span></div>
+      </article>
+      <article class="lane" data-lane="layouts">
+        <div class="slip"><b>layouts.md</b><i>Testing instructions</i><span>Try every screen size, sideways and in dark mode.</span></div>
+        <div class="bay"><div class="dev"><i class="led"></i><div class="scr"><ol class="boot" aria-hidden="true"></ol></div></div></div>
+        <div class="meter"><span><b class="clock">0:00</b> of 3:00</span><span class="count"></span></div>
+      </article>
+      <article class="lane" data-lane="stability">
+        <div class="slip"><b>stability.md</b><i>Testing instructions</i><span>Try to break the app.</span></div>
+        <div class="bay"><div class="dev"><i class="led"></i><div class="scr"><ol class="boot" aria-hidden="true"></ol></div></div></div>
+        <div class="meter"><span><b class="clock">0:00</b> of 3:00</span><span class="count"></span></div>
+      </article>
+
+      <div class="out"><div class="slot">
+        <p class="wait">one report<br>goes here</p>
+        <div class="report">
+          <h3>3 agents tested and found 9 bugs.</h3>
+          <ul>
+            <li><span class="sev crash">crash</span>Intentional crash (Throw): app crashes, restarts and loses dark mode and all results<small>seen by layouts, features, stability</small></li>
+            <li><span class="sev minor">minor</span>Touch screen loses painted squares and counters on rotation<small>seen by layouts, stability</small></li>
+            <li><span class="sev minor">minor</span>Scroll screen's parts list contradicts the Battery screen<small>seen by features</small></li>
+          </ul>
+          <p class="sum">and 6 more<br><b>12</b> reported, <b>9</b> after merging<br><b>4 min 43 s</b> · <b>$0.94</b><br><a href="#report">the whole report ↓</a></p>
+        </div>
+      </div></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="why">
+  <h2>Why this works now</h2>
+  <div class="why">
+    <div class="card">
+      <h3>Android without an emulator</h3>
+      <p>The Android CLI has a command called <code>apksim</code>. It runs Android 17 and your APK as one
+        Linux process, up 10 seconds after the container starts.</p>
+      <ul class="nots"><li>emulator</li><li>KVM</li><li>GPU</li><li>device farm</li></ul>
+      <pre class="term"><span class="p">$ </span>export <span class="hl">ANDROID_CLI_APKSIM=1</span>
+<span class="p">$ </span>android apksim -- app.apk</pre>
+    </div>
+    <div class="card">
+      <h3>The latest models</h3>
+      <p>Extremely cheap, have vision, and can run for longer and longer without getting lost.</p>
+    </div>
+    <div class="card">
+      <h3>Cheap CI runner will do</h3>
+      <p><code>ubuntu-latest</code>: 4 cores, no GPU. No test code.</p>
+      <ul class="nots needs"><li>Docker</li><li>bash</li><li>python3</li></ul>
+    </div>
+  </div>
+
+  <div class="look" id="look">
+    <div class="dev"><i class="led" data-s="ready"></i><div class="scr"><img src="/qa/home.webp" alt="Not a Phone's home screen" width="540" height="1200" loading="lazy">
+      <span class="pin" style="left:58%;top:9.2%">1</span><span class="pin" style="left:43.5%;top:46.9%">2</span><span class="pin" style="left:90.5%;top:46.9%">3</span></div></div>
+    <div class="lookside">
+      <h3>What the agent sees</h3>
+      <p class="intro">The screen as text, one line for each thing on it.</p>
+      <ol class="lines">
+        <li><b>1</b><span class="kind">text</span> "NOT A PHONE"</li>
+        <li><b>2</b><span class="kind">button</span> "01 · Touch · Paint every square"</li>
+        <li><b>3</b><span class="kind">button</span> "02 · Scroll · Fling to the bottom"</li>
+        <li class="head">and 24 more</li>
+      </ol>
+      <p class="intro">Then it says what to do.</p>
+      <ol class="lines say"><li><span class="at">tap</span> "Scroll"</li></ol>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="wiring">
+  <h2>What's on the runner</h2>
+  <p class="intro">One job per agent. Nothing goes through this site.</p>
+  <div class="runner">
+    <span class="tag">one GitHub runner · ubuntu-latest</span>
+    <div class="chain">
+      <div class="node files">
+        <h3>Markdown</h3>
+        <ul>
+          <li><b>prompt.md</b>how to test</li>
+          <li><b>about.md</b>what the app is</li>
+          <li><b>charter.md</b>what to test</li>
+        </ul>
+      </div>
+      <div class="wire one"><em>the prompt</em><i></i><i class="back"></i><em></em></div>
+      <div class="node">
+        <h3>The agent</h3>
+        <p>Any coding agent, with the device's tools and nothing else.</p>
+        <p class="mono" style="margin-top:8px">→ report.json</p>
+      </div>
+      <div class="wire"><em>MCP, stdio</em><i></i><i class="back"></i><em></em></div>
+      <div class="node">
+        <h3>The tools</h3>
+        <p>A simple MCP server.</p>
+        <div class="toollist"><span>look</span><span>tap</span><span>type</span><span>swipe</span><span>back</span><span>steps</span><span>resize</span><span>rotate</span><span>dark</span><span>screenshot</span><span>logcat</span></div>
+      </div>
+      <div class="wire"><em>HTTP, :8080</em><i></i><i class="back"></i><em></em></div>
+      <div class="node dark">
+        <h3>The device</h3>
+        <ul class="stack">
+          <li>server.py<small>the screen as text, taps, the log</small></li>
+          <li class="app">apksim → your APK<small>one Linux process</small></li>
+          <li>Xvfb<small>a virtual display for the app to draw on</small></li>
+        </ul>
+        <p style="margin-top:8px;font-size:11px" class="mono-note">a container</p>
+      </div>
+    </div>
+    <p class="legend"><span><i></i>a tap goes right</span><span><i class="g"></i>what changed comes back</span></p>
+    <span class="times">× 3, at the same time</span>
+  </div>
+</section>
+
+<section class="block" id="device">
+  <h2>The device</h2>
+  <div class="scratch">
+    <ol class="recipe">
+      <li><h3>A Linux box</h3><p>x86_64, with a virtual display.</p>
+        <pre>FROM debian:trixie-slim
+RUN apt-get install -y xvfb ffmpeg python3 adb libegl1 …</pre></li>
+      <li><h3>Android CLI</h3>
+        <pre>RUN curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash</pre></li>
+      <li><h3>The simulator</h3><p><code>apksim</code> is hidden without this.</p>
+        <pre>ENV <b>ANDROID_CLI_APKSIM=1</b>
+RUN android apksim -- --version   <span style="color:var(--muted)"># fetches it, 320 MB</span></pre></li>
+      <li><h3>A server in front</h3><p>Takes the APK and the taps, gives the screen and the log.</p>
+        <pre>COPY server.py start.sh /app/
+CMD ["bash", "/app/start.sh"]</pre></li>
+    </ol>
+    <div class="short">
+      <h3>Or the short way</h3>
+      <pre class="term"><span class="c"># the same image for every app</span>
+<span class="p">$ </span>docker build -t apk-stream-session session/
+<span class="p">$ </span>docker run -d -p 127.0.0.1:8080:8080 \
+    -e STREAM_TOKEN=local apk-stream-session
+<span class="c"># then the app</span>
+<span class="p">$ </span>curl -T app.apk <span class="hl">'http://127.0.0.1:8080/apk?t=local'</span></pre>
+      <ul class="nums"><li><b>85 s</b>to build, on a runner</li><li><b>8 s</b>to start</li><li><b>2.4 s</b>until the app is online</li></ul>
+      <p class="fine">There's no public image to pull: the Android CLI's licence doesn't allow sharing it. For private use, everything can go in one image of your own, built once.</p>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="markdown">
+  <h2>Testing instructions on markdown files</h2>
+  <div class="md">
+    <div>
+      <p class="intro"><code>about.md</code> is for every agent: what the app is, a test login, what to leave alone.</p>
+      <pre class="term"><span class="k">with</span>:
+  <span class="k">charters</span>: <span class="hl">'["features", "qa/notes.md"]'</span>
+  <span class="k">instructions</span>: <span class="hl">qa/about.md</span></pre>
+    </div>
+    <div>
+      <div class="tabs" role="tablist" aria-label="Markdown files" id="md-tabs"></div>
+      <div class="sheet"><p class="name" id="md-name"></p><pre id="md-body"></pre></div>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="report">
+  <h2>Reporting</h2>
+  <p class="intro">In the end the report can be used on PRs, sent over Slack or anything else you can think of.</p>
+  <div class="gh">
+    <div class="gh-head"><b>github-actions</b><span class="bot">bot</span><span>commented on Dec 20, 2026</span>
+      <a href="https://github.com/CostaFot/apk-stream/pull/2#issuecomment-7892289938" target="_blank" rel="noopener">on GitHub ↗</a></div>
+    <div class="gh-body">
+<!-- GitHub's own rendering of the comment (the API's body_html), 2026-12-20 -->
+<h2>QA: 3 agents tested and found 9 bugs.</h2>
+<table>
+<thead>
+<tr>
+<th></th>
+<th>Bug</th>
+<th>Seen by</th>
+</tr>
+</thead>
+<tbody>
+<tr>
+<td><strong>crash</strong>, high</td>
+<td>Intentional crash (Throw): app crashes, restarts and loses dark mode and all results</td>
+<td>layouts, features, stability</td>
+</tr>
+<tr>
+<td><strong>minor</strong>, medium</td>
+<td>Touch screen loses painted squares and counters on rotation</td>
+<td>layouts, stability</td>
+</tr>
+<tr>
+<td><strong>minor</strong>, medium</td>
+<td>Scroll screen's parts list contradicts the Battery screen</td>
+<td>features</td>
+</tr>
+<tr>
+<td><strong>minor</strong>, low</td>
+<td>Tilt 'readings' counter stuck at 151</td>
+<td>features</td>
+</tr>
+<tr>
+<td><strong>cosmetic</strong>, low</td>
+<td>Scroll progress counter shows 'part 30 of 42' at the end of the list</td>
+<td>features</td>
+</tr>
+<tr>
+<td><strong>cosmetic</strong>, low</td>
+<td>Type test marks PASS before Enter is pressed</td>
+<td>features</td>
+</tr>
+<tr>
+<td><strong>cosmetic</strong>, low</td>
+<td>Scroll screen drops the 'fastest fling' readout on resize or rotation</td>
+<td>layouts</td>
+</tr>
+<tr>
+<td><strong>cosmetic</strong>, low</td>
+<td>Home screen: the 'Tilt' tile reports FAKE and the Latency tile stays unlabelled, and the last row of tiles is cut off by the scroll in landscape (observation, unclear if a bug)</td>
+<td>layouts</td>
+</tr>
+<tr>
+<td><strong>cosmetic</strong>, low</td>
+<td>Motion ball count stays at 14 after about 20 rapid taps on empty spots</td>
+<td>stability</td>
+</tr>
+</tbody>
+</table>
+<details><summary><b>crash</b>: Intentional crash (Throw): app crashes, restarts and loses dark mode and all results</summary>
+<ol>
+<li>Open 17 Crash</li>
+<li>Tap THROW</li>
+</ol>
+<p><strong>Expected:</strong> The app crashes on purpose and restarts</p>
+<p><strong>Actual:</strong> The app crashed and restarted on the home screen with every result reset ('1 PASS', then back to '0 s' alive), and night mode back to off. On Dark, the screen then read 'night mode off'.</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>logcat: 'Caused by: java.lang.NumberFormatException: For input string: "seventeen"' / 'at java.lang.Integer.parseInt(Integer.java:779)' / '----- The app crashed (IllegalStateException) and starts again -----'. The app says this crash is on purpose.
+</code></pre>
+<p>Reported by layouts, confidence high. Also seen by:</p>
+<ul>
+<li>features, as "Crash screen THROW kills the app and all test results are lost on restart (on purpose per the screen)" (high)</li>
+<li>stability, as "Crash &gt; THROW kills the app (intentional): IllegalStateException caused by NumberFormatException "seventeen"" (high)</li>
+</ul>
+</details>
+<details><summary><b>minor</b>: Touch screen loses painted squares and counters on rotation</summary>
+<ol>
+<li>Open 01 Touch at small phone, portrait</li>
+<li>Swipe right across the first row (counter reads '2 of 54 squares · 21 touch events')</li>
+<li>Rotate the phone to landscape</li>
+</ol>
+<p><strong>Expected:</strong> The painted squares and counters are kept after rotation, as typed text and scroll position are on other screens</p>
+<p><strong>Actual:</strong> The counter reset to '0 of 54 squares · 0 touch events' and the squares were cleared</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>Before: '2 of 54 squares · 21 touch events · a move every 16 ms'. After rotate: '0 of 54 squares · 0 touch events'
+</code></pre>
+<p>Reported by layouts, confidence medium. Also seen by:</p>
+<ul>
+<li>stability, as "Touch progress resets when the phone is rotated mid-test" (low)</li>
+</ul>
+</details>
+<details><summary><b>minor</b>: Scroll screen's parts list contradicts the Battery screen</summary>
+<ol>
+<li>Open 02 Scroll and read part 07 Battery and part 08 Charger</li>
+<li>Open 16 Battery</li>
+</ol>
+<p><strong>Expected:</strong> Both screens agree on whether the phone has a battery and a charger.</p>
+<p><strong>Actual:</strong> The list says Battery: 'None. It runs on a data centre's electricity.' and Charger: 'Not included.' Screen 16 says 'present: true · 25.0 °C · Li-ion', 'Full, plugged into a wall socket'.</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>'None. It runs on a data centre's electricity.' vs 'present: true · 25.0 °C · Li-ion' and '100% and exactly 25.0 °C, forever'
+</code></pre>
+<p>Reported by features, confidence medium.</p>
+</details>
+<details><summary><b>minor</b>: Tilt 'readings' counter stuck at 151</summary>
+<ol>
+<li>Open 09 Tilt</li>
+<li>Rotate to landscape and back, waiting several seconds</li>
+</ol>
+<p><strong>Expected:</strong> The readings count keeps rising while sensors are live.</p>
+<p><strong>Actual:</strong> It read '151 readings' on first look, in landscape about 4 s later, and again after rotating back.</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>accelerometer -0.00, 9.81, 0.00 m/s² · 151 readings
+</code></pre>
+<p>Reported by features, confidence low.</p>
+</details>
+<details><summary><b>cosmetic</b>: Scroll progress counter shows 'part 30 of 42' at the end of the list</summary>
+<ol>
+<li>Open 02 Scroll</li>
+<li>Fling to the bottom</li>
+</ol>
+<p><strong>Expected:</strong> The counter reads 42 of 42 at the end, or the meaning of the number is clear.</p>
+<p><strong>Actual:</strong> The counter reads 'part 30 of 42' while part 42 'End of list' is on screen. It seems to count the first visible part.</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>part 30 of 42 · fastest fling 926 dp/s
+</code></pre>
+<p>Reported by features, confidence low.</p>
+</details>
+<details><summary><b>cosmetic</b>: Type test marks PASS before Enter is pressed</summary>
+<ol>
+<li>Open 03 Type</li>
+<li>Type 'Nokia 3310' without pressing Enter</li>
+</ol>
+<p><strong>Expected:</strong> PASS only after Enter, as the instruction says.</p>
+<p><strong>Actual:</strong> The header showed PASS right after typing, before Enter. The reply 'Nokia 3310. Good phone.' only appeared after Enter.</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>button "← · 03 TYPE · PASS" before ENTER
+</code></pre>
+<p>Reported by features, confidence low.</p>
+</details>
+<details><summary><b>cosmetic</b>: Scroll screen drops the 'fastest fling' readout on resize or rotation</summary>
+<ol>
+<li>Open 02 Scroll</li>
+<li>Swipe up twice (header reads 'part 12 of 42 · fastest fling 794 dp/s')</li>
+<li>Resize to small phone, or rotate</li>
+</ol>
+<p><strong>Expected:</strong> The fastest-fling stat is kept, as the scroll position is</p>
+<p><strong>Actual:</strong> The header shows only 'part 12 of 42' and the 'fastest fling' value is gone</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>'part 12 of 42 · fastest fling 794 dp/s' became 'part 12 of 42'. The same happened on rotate: 'part 4 of 42 · fastest fling 640 dp/s' became 'part 4 of 42'
+</code></pre>
+<p>Reported by layouts, confidence low.</p>
+</details>
+<details><summary><b>cosmetic</b>: Home screen: the 'Tilt' tile reports FAKE and the Latency tile stays unlabelled, and the last row of tiles is cut off by the scroll in landscape (observation, unclear if a bug)</summary>
+<ol>
+<li>Open the home screen in landscape on a phone, small phone or foldable</li>
+<li>Look at the bottom of the grid</li>
+</ol>
+<p><strong>Expected:</strong> Tiles show their labels or are reachable</p>
+<p><strong>Actual:</strong> At the bottom edge, tiles appear as bare 'button ""' entries or as '13 · —' without a title until scrolled into view</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>look output: 'button "" @142,1192' and 'button "13 · —" @150,458'
+</code></pre>
+<p>Reported by layouts, confidence low.</p>
+</details>
+<details><summary><b>cosmetic</b>: Motion ball count stays at 14 after about 20 rapid taps on empty spots</summary>
+<ol>
+<li>Open 06 Motion, which starts with 14 balls</li>
+<li>Tap about 20 different spots quickly</li>
+</ol>
+<p><strong>Expected:</strong> A new ball for each tap on an empty spot, as the screen text says, or a visible cap.</p>
+<p><strong>Actual:</strong> The counter still read "14 balls". The taps may have landed on balls, or the number may be capped.</p>
+<p><strong>Evidence:</strong></p>
+<pre><code>"14 balls · the app draws 63 fps" before and after the taps.
+</code></pre>
+<p>Reported by stability, confidence low.</p>
+</details>
+<h3>What was tested</h3>
+<details><summary><b>features</b>: 2 min 11 s, 86 turns, $0.34</summary>
+<p>I opened all 17 home-screen items. Items 01–11 and 13–16 behaved as described, though some details were odd (see the bugs). I skipped item 12 because it needs two fingers. Item 17 (THROW) crashed the app on purpose, and the app came back with every earlier result cleared. Two possible bugs sit beside that crash: the scroll screen's parts list contradicts the Battery screen, and the Tilt readings counter stops at 151.</p>
+<p>Covered:</p>
+<ul>
+<li>01 Touch (54/54 squares, PASS)</li>
+<li>02 Scroll (all 42 parts, PASS)</li>
+<li>03 Type (typed text and Enter)</li>
+<li>04 Turn (portrait and landscape)</li>
+<li>05 Dark (dark on and off)</li>
+<li>06 Motion (balls, tap to add one)</li>
+<li>07 GPU (FAKE, llvmpipe)</li>
+<li>08 Latency (touch)</li>
+<li>09 Tilt (portrait and landscape)</li>
+<li>10 Location</li>
+<li>11 Sound (chime, Silence)</li>
+<li>12 Pinch (opened only)</li>
+<li>13 Camera</li>
+<li>14 Vibrate</li>
+<li>15 Network</li>
+<li>16 Battery</li>
+<li>17 Crash (THROW)</li>
+<li>Home-screen scoreboard, tile status text and the logcat</li>
+</ul>
+<p>Not covered:</p>
+<ul>
+<li>12 Pinch: a two-finger gesture, not possible with one finger</li>
+<li>17 Crash FREEZE: not tried because time ran out; only THROW was run</li>
+<li>11 Sound 'I heard it' button: no sound on this phone, only Silence was tapped</li>
+</ul>
+</details>
+<details><summary><b>layouts</b>: 2 min 9 s, 70 turns, $0.34</summary>
+<p>I ran the app at phone, small phone, foldable and tablet sizes, in portrait and landscape, and in dark mode. I opened Touch, Scroll, Type, Dark, Motion, GPU, Latency, Tilt, Location, Pinch, Sound, Vibrate, Network, Battery and Crash. I found no clipped, overlapping or unreachable content. Typed text and scroll position survived size changes and rotation. One state loss: the Touch screen's painted squares reset when I rotated. The only crash was the Throw button on the Crash screen, which is deliberate. The Throw crash also reset dark mode and every earlier test result.</p>
+<p>Covered:</p>
+<ul>
+<li>Home screen at small phone, phone, foldable, tablet, landscape and portrait; the grid reflows to 1, 4, 6 or 7 columns and scrolls</li>
+<li>03 Type: text kept through small phone, landscape, dark and tablet</li>
+<li>02 Scroll: position kept through resize and rotation, and reached 'End of list'</li>
+<li>01 Touch: grid at small phone and landscape</li>
+<li>05 Dark: toggled dark mode</li>
+<li>06 Motion at landscape and foldable</li>
+<li>07 GPU at foldable</li>
+<li>08 Latency, 09 Tilt, 10 Location and 12 Pinch in landscape</li>
+<li>11 Sound, 14 Vibrate and 15 Network at tablet</li>
+<li>16 Battery at foldable and small phone</li>
+<li>17 Crash: Throw button</li>
+</ul>
+<p>Not covered:</p>
+<ul>
+<li>13 Camera: the phone has no camera, so I did not open it</li>
+<li>12 Pinch: only opened, not used, because it needs two fingers</li>
+<li>Crash &gt; FREEZE (the 15-second main-thread freeze): not tried</li>
+<li>Pressing Enter in the Type field: I did not test it separately</li>
+<li>Touch grid fully painted: not done</li>
+<li>Dark-mode visuals checked by screenshot at every size: I only used look text there</li>
+</ul>
+</details>
+<details><summary><b>stability</b>: 2 min 13 s, 53 turns, $0.26</summary>
+<p>I stress-tested the "Not a Phone" hardware-test app. The only crash came from the Crash test's THROW button, which throws on purpose. I found no unintended crashes or hangs. Two minor oddities are reported at low confidence. I didn't press FREEZE, and Pinch needs two fingers.</p>
+<p>Covered:</p>
+<ul>
+<li>01 Touch (one drag, rotate mid-test, taps)</li>
+<li>02 Scroll (repeated flings up and down to the end)</li>
+<li>03 Type (185 characters of emoji, accents, markup and %s%n, then Enter, then rotated)</li>
+<li>04 Turn</li>
+<li>05 Dark (dark on/off with rotation in between)</li>
+<li>06 Motion (about 20 rapid taps)</li>
+<li>07 GPU (rotated while it ran)</li>
+<li>08 Latency (repeated holds, swipes)</li>
+<li>09 Tilt</li>
+<li>10 Location</li>
+<li>11 Sound (repeated chime taps)</li>
+<li>13 Camera</li>
+<li>14 Vibrate (taps)</li>
+<li>15 Network (repeated Again)</li>
+<li>16 Battery</li>
+<li>17 Crash: THROW</li>
+<li>Back at odd moments</li>
+<li>Rotation on several screens</li>
+</ul>
+<p>Not covered:</p>
+<ul>
+<li>Crash &gt; FREEZE (a 15-second main-thread freeze) wasn't pressed: time ran out.</li>
+<li>Pinch with two fingers: this phone has one finger.</li>
+<li>Painting all 54 squares in Touch.</li>
+<li>Resizing to a tablet or foldable size.</li>
+<li>Behaviour after the app restarted.</li>
+</ul>
+</details>
+<details><summary>Not bugs: limits of the phone</summary>
+<ul>
+<li>07 GPU is FAKE: llvmpipe software rendering, no GPU on this machine, as the app says</li>
+<li>11 Sound ended NONE: the phone has no audio output, and the app says the stream is 'pictures only, for now'</li>
+<li>12 Pinch not exercised: it needs two fingers and this phone has one</li>
+<li>13 Camera shows only static 'NO SIGNAL': no camera</li>
+<li>14 Vibrate FAKE and 16 Battery FAKE: no hardware, as the app says</li>
+<li>Location is fixed at Mountain View: the app says it comes from a config file</li>
+<li>Tilt only changes through the rotate tool: there is no real accelerometer</li>
+<li>The app's own error lines in logcat (binder, ashmem, aconfig, Looper) are runtime noise</li>
+<li>No Sound, Camera or vibration motor: the app says 'No vibration motor' and lists only a speaker.</li>
+<li>GPU is llvmpipe (software), Battery is fixed at 100% and 25.0 °C, Location is always Mountain View and Tilt is always 9.81, 0, 0. The app marks these FAKE and says they come from a config file.</li>
+<li>I used one finger, so I could not do the two-finger Pinch test.</li>
+<li>Logcat is full of binder, ashmem and Aconfig errors and 'Looper: Thread identity changed' lines. These are simulator noise.</li>
+<li>Camera shows NONE with "NO SIGNAL": the phone has no camera.</li>
+<li>Sound can't be heard: the phone has no sound.</li>
+<li>Pinch (12) needs two fingers, and this phone has one.</li>
+<li>GPU is FAKE (llvmpipe), Tilt is FAKE (fixed 9.81, 0, 0), Battery is FAKE and Location is Mountain View: the app says these are simulated.</li>
+<li>Logcat noise: binder, ashmem, aconfig, VibratorInfo and "Looper: Thread identity changed" lines come from the runtime.</li>
+<li>Tiles 14 (Vibrate) and 11 (Sound) were not verified for pass state.</li>
+</ul>
+</details>
+<p><sub>3 agents, $0.94. <a href="https://github.com/CostaFot/apk-stream/actions/runs/50663754785" target="_blank" rel="noopener">The run</a> has each agent's report.</sub></p>
+    </div>
+  </div>
+</section>
+
+<section class="block" id="takes">
+  <h2>Stats</h2>
+  <div class="takes"><div><b>4 min 43 s</b><span>pull request to comment</span></div><div><b>$0.94</b><span>three agents</span></div></div>
+  <div class="gantt" id="gantt"></div>
+  <p class="key"><span><i style="background:var(--amber)"></i>the device: build the image, start it, install the APK</span><span><i style="background:var(--green)"></i>the agent</span><span><i style="background:var(--ink)"></i>the report</span></p>
+  <p class="fine">A third of it is building the device's image. The cost follows the agents' minutes.</p>
+</section>
+
+<section class="block" id="add">
+  <h2>The testbed</h2>
+  <p class="intro">A GitHub workflow is the testbed we use.</p>
+  <div class="add">
+    <div>
+      <div class="tabs" role="tablist" aria-label="When it runs" id="when-tabs"></div>
+      <pre class="term" id="when-code"></pre>
+      <p class="goes" id="when-goes"></p>
+    </div>
+    <div>
+      <dl class="dials">
+        <dt>charters</dt><dd>Markdown files, one agent each.</dd>
+        <dt>instructions</dt><dd>A file about the app, for all of them.</dd>
+        <dt>minutes</dt><dd>How long each agent tests. 3.</dd>
+        <dt>model</dt><dd>Which model the agents use.</dd>
+        <dt>agent</dt><dd>Which coding agent runs.</dd>
+        <dt>image</dt><dd>A prebuilt device image, to skip the build.</dd>
+      </dl>
+      <p class="fine" style="margin-top:18px">It needs an x86_64 APK and a key for the model: <code>&lt;AGENT_API_KEY&gt;</code>.</p>
+    </div>
+  </div>
+  <div class="parts">
+    <div class="card"><h3><a href="https://github.com/CostaFot/apk-stream/blob/main/actions/phone/action.yml" target="_blank" rel="noopener">actions/phone</a></h3><p>Starts a device on the runner with the APK.</p></div>
+    <div class="card"><h3><a href="https://github.com/CostaFot/apk-stream/blob/main/actions/test/action.yml" target="_blank" rel="noopener">actions/test</a></h3><p>Runs one agent to one charter.</p></div>
+    <div class="card"><h3><a href="https://github.com/CostaFot/apk-stream/blob/main/actions/report/action.yml" target="_blank" rel="noopener">actions/report</a></h3><p>Merges the reports and writes the comment.</p></div>
+    <div class="card"><h3><a href="https://github.com/CostaFot/apk-stream/blob/main/mcp/phone_mcp.py" target="_blank" rel="noopener">mcp/phone_mcp.py</a></h3><p>The tools for one device, for any agent.</p></div>
+  </div>
+</section>
+
+<section class="block" id="isnt">
+  <h2>What it isn't</h2>
+  <ul class="isnt">
+    <li><b>A real phone</b>No Play Services, no sound, no camera, one finger.</li>
+    <li><b>A test suite</b>Two runs don't find the same things.</li>
+    <li><b>Sure of itself</b>A doubt is filed as a bug. You decide.</li>
+  </ul>
+</section>
+</main>
+
+<footer>
+  <span class="links">
+    <a href="/">apk-stream</a>
+    <a href="https://github.com/CostaFot/apk-stream#qa-on-a-pull-request" target="_blank" rel="noopener">Source ↗</a>
+    <a href="https://github.com/CostaFot/apk-stream/issues/new" target="_blank" rel="noopener">Report a problem ↗</a>
+    <a href="https://www.costafotiadis.com" target="_blank" rel="noopener">by Costa Fotiadis ↗</a>
+  </span>
+  <span>Not affiliated with Google. Android is a trademark of Google LLC.</span>
+</footer>
+
+<script>
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+const calm = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+/* ---------- the bench: a timeline of small changes, replayed from the start to seek ---------- */
+const bench = $('bench');
+const STAGES = [0, 2.4, 7, 22.5, 30];          // where each stage starts, and the end, in seconds
+const SHAPES = { phone: [411, 914], land: [914, 411], tablet: [1280, 800], fold: [841, 700] };
+const lanes = {};
+bench.querySelectorAll('.lane').forEach(el => lanes[el.dataset.lane] = {
+  el, scr: el.querySelector('.scr'), bay: el.querySelector('.bay'), led: el.querySelector('.led'),
+  boot: el.querySelector('.boot'),
+  clock: el.querySelector('.clock'), count: el.querySelector('.count'), shape: 'phone' });
+lanes.features.secs = 131; lanes.layouts.secs = 129; lanes.stability.secs = 133;   // the agents' time, of 180
+
+let instant = false;
+function fit(l) {
+  const [w, h] = SHAPES[l.shape], b = l.bay.getBoundingClientRect();
+  const k = Math.min((b.width - 14) / w, (b.height - 17) / h);
+  l.scr.style.width = Math.round(w * k) + 'px'; l.scr.style.height = Math.round(h * k) + 'px';
+}
+function show(l, src, shape) {
+  if (shape) { l.shape = shape; fit(l); }
+  l.scr.querySelectorAll('img').forEach(i => { i.classList.remove('on'); setTimeout(() => i.remove(), instant ? 0 : 300); });
+  if (!src) return;
+  const img = new Image(); img.src = '/qa/' + src + '.webp'; img.alt = '';
+  l.scr.appendChild(img);
+  if (instant) img.classList.add('on'); else setTimeout(() => img.classList.add('on'), shape ? 260 : 20);
+}
+function ring(l, x, y, W = 540, H = 1200) {
+  if (instant) return;
+  const r = document.createElement('span'); r.className = 'ring';
+  r.style.left = x / W * 100 + '%'; r.style.top = y / H * 100 + '%';
+  l.scr.appendChild(r); setTimeout(() => r.remove(), 720);
+}
+function boot(l, t, text, ok) {
+  const li = document.createElement('li');
+  li.innerHTML = `<span class="t">${t}</span><span class="${ok ? 'ok' : ''}">${esc(text)}</span>`;
+  l.boot.appendChild(li);
+}
+function count(l, n) { l.count.innerHTML = n ? `<b>${n}</b> bug${n === 1 ? '' : 's'}` : ''; }
+function reset() {
+  bench.classList.remove('fed', 'merged');
+  for (const l of Object.values(lanes)) {
+    l.boot.innerHTML = ''; l.count.innerHTML = '';
+    l.led.dataset.s = ''; l.shape = 'phone'; fit(l);
+    l.scr.querySelectorAll('img, .ring').forEach(n => n.remove());
+  }
+}
+
+const EV = [];
+const at = (t, fn) => EV.push({ t, fn });
+// An action: a ring where it lands, then the screen it leaves.
+function act(lane, t, o) {
+  const l = lanes[lane];
+  if (o.ring) at(t, () => ring(l, ...o.ring));
+  if (o.img) at(t + 0.6, () => show(l, o.img, o.shape));
+}
+const [S0, S1, S2, S3, END] = STAGES;
+at(S0 + 0.3, () => bench.classList.add('fed'));
+Object.values(lanes).forEach((l, i) => {
+  const d = S1 + i * 0.18;
+  at(d + 0.1, () => { l.led.dataset.s = 'starting'; boot(l, '+0s', 'ubuntu-latest, 4 cores'); });
+  at(d + 1.0, () => boot(l, '+85s', 'image built'));
+  at(d + 1.8, () => boot(l, '+93s', 'device up'));
+  at(d + 2.6, () => boot(l, '+95s', 'Not a Phone is running', true));
+  at(d + 3.3, () => { l.led.dataset.s = 'ready'; l.boot.innerHTML = ''; show(l, 'home'); });
+});
+// features: every item in order. Scroll and Battery disagree.
+act('features', S2 + 1.8, { ring: [398, 527], img: 'f-scroll' });       // tap "02"
+act('features', S2 + 3.4, { ring: [270, 700], img: 'f-scroll2' });      // swipe up
+act('features', S2 + 5.6, { img: 'f-battery' });                        // back, tap "16"
+at(S2 + 7.2, () => count(lanes.features, 1));
+act('features', S2 + 10, { img: 'f-type' });                            // tap "03", type
+at(S2 + 11.6, () => count(lanes.features, 3));
+at(S2 + 14, () => count(lanes.features, 5));
+// layouts: sizes, turned, dark. Touch forgets its squares when turned.
+act('layouts', S2 + 0.5, { ring: [142, 527], img: 'l-touch0' });        // tap "01"
+act('layouts', S2 + 2.1, { ring: [270, 300] });                         // swipe right
+act('layouts', S2 + 3.5, { ring: [140, 700], img: 'l-touch1' });        // swipe down
+act('layouts', S2 + 5.2, { img: 'l-touch-land', shape: 'land' });       // rotate
+at(S2 + 6.8, () => count(lanes.layouts, 1));
+act('layouts', S2 + 8.2, { img: 'l-tablet', shape: 'tablet' });         // resize tablet
+act('layouts', S2 + 10, { img: 'l-tablet-dark' });                      // dark on
+at(S2 + 11, () => count(lanes.layouts, 2));
+act('layouts', S2 + 11.8, { img: 'l-fold-dark', shape: 'fold' });       // resize foldable
+at(S2 + 13.6, () => count(lanes.layouts, 4));
+// stability: break it. Throw does.
+act('stability', S2 + 0.4, { ring: [398, 827], img: 's-motion' });      // tap "06"
+[[200, 500], [350, 700], [120, 900], [400, 400]].forEach((p, i) => at(S2 + 2.3 + i * 0.22, () => ring(lanes.stability, ...p)));
+at(S2 + 3.6, () => count(lanes.stability, 1));
+act('stability', S2 + 4.6, { img: 's-crash' });                         // tap "17"
+at(S2 + 6.6, () => ring(lanes.stability, 270, 699));                    // tap "THROW"
+at(S2 + 7.1, () => { show(lanes.stability, ''); lanes.stability.led.dataset.s = 'crashed'; });
+at(S2 + 8.3, () => { show(lanes.stability, 's-after-throw'); lanes.stability.led.dataset.s = 'ready'; });
+at(S2 + 9.4, () => count(lanes.stability, 2));
+at(S2 + 13.8, () => count(lanes.stability, 3));
+// the reports
+at(S3 + 0.6, () => bench.classList.add('merged'));
+EV.sort((a, b) => a.t - b.t);
+
+let T = 0, next = 0, playing = !calm, seen = false, last = 0;
+const stageBtns = [...bench.querySelectorAll('.stage')], pp = $('pp');
+function paint() {
+  const cur = Math.max(0, STAGES.findIndex(s => T < s) - 1);
+  stageBtns.forEach((b, i) => {
+    b.style.setProperty('--p', Math.min(1, Math.max(0, (T - STAGES[i]) / (STAGES[i + 1] - STAGES[i]))));
+    if (i === cur) b.setAttribute('aria-current', 'step'); else b.removeAttribute('aria-current');
+  });
+  const f = Math.min(1, Math.max(0, (T - S2) / (S3 - S2 - 0.5)));
+  for (const l of Object.values(lanes)) {
+    const s = Math.round(f * l.secs);
+    l.clock.textContent = `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+  }
+}
+function run() { while (next < EV.length && EV[next].t <= T) EV[next++].fn(); }
+function seek(t) { instant = true; reset(); T = t; next = 0; run(); instant = false; paint(); }
+function frame(now) {
+  let dt = (now - last) / 1000; last = now;
+  if (dt > 1) dt = 0;                      // the tab was away
+  if (playing && seen) { T += dt; if (T >= END) seek(0); else { run(); paint(); } }
+  requestAnimationFrame(frame);
+}
+function setPlaying(p) {
+  playing = p; pp.textContent = p ? 'Pause' : 'Play';
+  pp.setAttribute('aria-label', p ? 'Pause the scene' : 'Play the scene');
+}
+// A stage's button: from its start when playing, or as it ends when not.
+stageBtns.forEach((b, i) => b.onclick = () => seek(playing ? STAGES[i] : STAGES[i + 1] - 0.05));
+pp.onclick = () => { if (!playing && T >= END - 0.1) seek(0); setPlaying(!playing); };
+new IntersectionObserver(es => { seen = es[0].isIntersecting; }, { threshold: 0.15 }).observe(bench);
+addEventListener('resize', () => Object.values(lanes).forEach(fit));
+['home', 'f-scroll', 'f-scroll2', 'f-battery', 'f-type', 'l-touch0', 'l-touch1', 'l-touch-land', 'l-tablet', 'l-tablet-dark',
+ 'l-fold-dark', 's-motion', 's-crash', 's-after-throw'].forEach(n => { new Image().src = `/qa/${n}.webp`; });
+// ?at=12 holds the scene at that second, for taking its picture
+const held = new URLSearchParams(location.search).get('at');
+if (held !== null) playing = false;
+setPlaying(playing);
+seek(held !== null ? Math.min(END - 0.05, +held || 0) : calm ? END - 0.05 : 0);
+requestAnimationFrame(t => { last = t; frame(t); });
+
+
+/* ---------- the markdown files, as they are in the repos ---------- */
+const FILES = [
+  ['features.md', 'qa/charters/features.md', `# Feature sweep
+
+Open every item on the home screen, in the order shown. Do what each one
+asks and check that it does what it says: the numbers it shows, the state it
+keeps, what its buttons do. Where two screens say something about the same
+thing, check that they agree.`],
+  ['layouts.md', 'qa/charters/layouts.md', `# Layouts
+
+Run the app at each screen size the tools offer (phone, small phone,
+foldable, tablet), turned on its side, and in dark mode. At each, visit the
+home screen and at least four other screens and look for content that is
+clipped, overlapping, unreachable, or lost when the size changes: text you
+typed, a scroll position, a choice you made.
+
+Screenshots cost a lot of context: use look first and a screenshot only to
+confirm what look suggests.`],
+  ['stability.md', 'qa/charters/stability.md', `# Stability
+
+Try to break the app. Back at odd moments, fast repeated taps, long and odd
+text in any field, swipes in the middle of an action, leaving a screen and
+coming back, turning the phone or resizing it halfway through something, and
+anything the app offers that sounds risky: press it. Read logcat after each
+round.`],
+  ['notes.md', 'qa/notes.md · for a notes app', `# A note's life
+
+Make a text note and a checklist, each with a title and some content. Open
+each again and check that everything you entered is there. Change them, then
+delete one and find it in the bin, and restore it. Check that the list of
+notes is right after each step.`],
+  ['about.md', 'qa/about.md · about the app, for every agent', `Privacy Friendly Notes: a notes app with four kinds of note (text, checklist,
+audio, sketch), categories, and a bin that deleted notes go to. It needs no
+account and no network. Skip audio notes: the phone has no microphone.`],
+];
+const mdTabs = $('md-tabs');
+function setFile(i) {
+  mdTabs.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-selected', i === j));
+  $('md-name').textContent = FILES[i][1];
+  // the files are wrapped at 76 columns: a paragraph is one line here
+  $('md-body').innerHTML = esc(FILES[i][2]).replace(/([^\n])\n(?!\n)/g, '$1 ').replace(/^(# .*)$/m, '<b>$1</b>');
+}
+mdTabs.innerHTML = FILES.map((f, i) => `<button role="tab" data-i="${i}">${f[0]}</button>`).join('');
+mdTabs.onclick = e => { const b = e.target.closest('button'); if (b) setFile(+b.dataset.i); };
+setFile(0);
+
+/* ---------- the run, as GitHub timed it (run 50663754785), in seconds from its start ---------- */
+const RUN = { total: 283, report: [271, 282], lanes: [
+  { name: 'features', dev: [12, 116], agent: [116, 251], turns: 86, cost: '$0.34' },
+  { name: 'layouts', dev: [21, 96], agent: [96, 231], turns: 70, cost: '$0.34' },
+  { name: 'stability', dev: [10, 95], agent: [95, 235], turns: 53, cost: '$0.26' } ] };
+const pct = s => (s / RUN.total * 100).toFixed(2) + '%';
+const mmss = s => `${Math.floor(s / 60)}:${String(s % 60).padStart(2, '0')}`;
+const seg = (cls, [a, b], label) => `<span class="seg ${cls}" style="left:${pct(a)};width:${pct(b - a)}" title="${label} ${mmss(b - a)}">${label ? `${label} ${mmss(b - a)}` : ''}</span>`;
+$('gantt').innerHTML = RUN.lanes.map(l =>
+  `<span>${l.name}</span><div class="track">${seg('dev', l.dev, 'device')}${seg('agent', l.agent, 'agent')}</div>
+   <span class="cost"><b>${l.cost}</b></span>`).join('') +
+  `<span>report</span><div class="track">${seg('rep', RUN.report, '')}</div><span class="cost"></span>
+   <span></span><div class="axis">${[0, 60, 120, 180, 240, 283].map(s => `<span style="left:${pct(s)}">${mmss(s)}</span>`).join('')}</div><span class="cost blank"></span>`;
+
+/* ---------- when it runs ---------- */
+const JOB = `<span class="k">jobs</span>:
+  <span class="k">qa</span>:
+    <span class="c"># build: the job that uploads the APK as an artifact</span>
+    <span class="k">needs</span>: build
+    <span class="k">permissions</span>: { contents: read, pull-requests: write }
+    <span class="k">uses</span>: <span class="hl">CostaFot/apk-stream/.github/workflows/qa.yml@main</span>
+    <span class="k">with</span>:
+      <span class="k">apk-artifact</span>: app
+    <span class="k">secrets</span>:
+      <span class="k">AGENT_API_KEY</span>: &lt;AGENT_API_KEY&gt;`;
+const WHEN = [
+  ['On a pull request', `<span class="k">on</span>: <span class="hl">pull_request</span>\n\n${JOB}`,
+   'The report is a comment on the pull request.'],
+  ['Every night', `<span class="k">on</span>:\n  <span class="k">schedule</span>:\n    - <span class="k">cron</span>: <span class="hl">"0 3 * * *"</span>\n\n${JOB}`,
+   'The report is on the run’s summary page, and an artifact.'],
+  ['By hand', `<span class="k">on</span>: <span class="hl">workflow_dispatch</span>\n\n${JOB}`,
+   'The report is on the run’s summary page, and an artifact.'],
+  ['Without GitHub', `<span class="c"># a device, as above, then one agent to one charter</span>
+<span class="p">$ </span>docker run -d -p 127.0.0.1:8080:8080 \\
+    -e STREAM_TOKEN=local apk-stream-session
+<span class="p">$ </span>curl -T app.apk 'http://127.0.0.1:8080/apk?t=local'
+<span class="p">$ </span>PHONE_TOKEN=local <span class="hl">qa/test.sh stability</span>`,
+   'The report is <code>report.json</code>, where you ran it.'],
+];
+const whenTabs = $('when-tabs');
+function setWhen(i) {
+  whenTabs.querySelectorAll('button').forEach((b, j) => b.setAttribute('aria-selected', i === j));
+  $('when-code').innerHTML = WHEN[i][1]; $('when-goes').innerHTML = WHEN[i][2];
+}
+whenTabs.innerHTML = WHEN.map((w, i) => `<button role="tab" data-i="${i}">${w[0]}</button>`).join('');
+whenTabs.onclick = e => { const b = e.target.closest('button'); if (b) setWhen(+b.dataset.i); };
+setWhen(0);
+</script>
+</body>
+</html>

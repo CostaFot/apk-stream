@@ -69,6 +69,17 @@ session ends.
   - `index.html`: the page. Umami website `apk-stream`, counting only the
     custom domain; `umamiPage` folds every `/s/<id>` into `/s/`.
   - `og.png`: the share image, taken from a staging sandbox.
+  - `qa.html`: the page at `/qa` (COS-437). It explains the idea, agents
+    testing an app on CI, to someone who doesn't get it; it is not the
+    workflow's manual and sells nothing, so it names no agent, model or key
+    (`<AGENT_API_KEY>`), and its YAML is not for pasting: the README has the
+    working one. A stepped scene of a run, why it works now, what's on the
+    runner, the device, the markdown files, a real comment, a run's times,
+    and the workflow as the testbed. Its pictures are `qa/` (served at
+    `/qa/<name>`): Not a Phone's screens from a staging device through
+    `/mcp`, and `og.png`, the scene itself. The scene is a re-enactment; the
+    numbers are run 50663754785's (pull request 2) and FINDINGS.md's.
+    `/qa?at=24` holds the scene at that second, for its picture.
 - `mcp/`: `phone_mcp.py`, an MCP server over stdio for one phone that is
   already running, with no front door (`PHONE_URL`, `PHONE_TOKEN`): the same
   tools, for an agent on a CI runner or this machine. `phonetools.py` there

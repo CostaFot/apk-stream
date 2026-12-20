@@ -57,6 +57,9 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
   player can do it. `sample/build.sh` builds the APK and the split set into
   `frontdoor/samples/` (the set's parts picked by the front door's own code);
   commit those with the source.
+- `assets/screenshots/`: the README's pictures. The `<!-- shot: -->` comment
+  above each one in `README.md` says how it was made (real ones from
+  staging, never this machine).
 - `spike/`: throwaway exploration. `ctl.py` is the control-socket client;
   `serve.py` the first screenshot-based stream; `measure.py`, `encode.py`,
   `capture.py` the measuring scripts; `container/` the no-GPU density tests;

@@ -610,10 +610,13 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(1)
 
     def _client(self):
-        """The visitor's address. Railway's edge adds the one it saw at the end
-        of X-Forwarded-For; anything before that the visitor wrote."""
+        """The visitor's address. Railway's edge sets X-Real-IP to the address
+        it saw, and X-Forwarded-For to that address and its own, over whatever
+        the visitor sent (tried 2026-12-20)."""
+        if real := self.headers.get("X-Real-IP"):
+            return real.strip()
         fwd = self.headers.get("X-Forwarded-For")
-        return fwd.split(",")[-1].strip() if fwd else self.client_address[0]
+        return fwd.split(",")[0].strip() if fwd else self.client_address[0]
 
     def _access(self):
         """(refusal or None, online). Without the password a phone starts

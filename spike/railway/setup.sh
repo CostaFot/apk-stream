@@ -39,8 +39,10 @@ x 'curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh |
   PATH=/root/.local/bin:$PATH ANDROID_CLI_APKSIM=1 android --no-metrics apksim -- --version'
 
 # exec passes stdin through, which is how files get in.
-tar czf - -C session app.apk profile.json server.py player.html start.sh |
+tar czf - -C session app.apk profile.json server.py player.html start.sh limits.sh |
   rs exec --id "$ID" -- 'mkdir -p /app && tar xzf - -C /app' 2>&1 | q
+# The user the app runs as, with the Android CLI in its home.
+x 'bash /app/limits.sh prepare'
 for d in frontdoor/samples/*/; do
   [ -f "$d/base.apk" ] || continue
   tar -C frontdoor/samples -I 'gzip -1' -cf - "$(basename "$d")" |

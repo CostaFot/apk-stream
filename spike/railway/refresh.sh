@@ -46,10 +46,10 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$stage/app" "$stage/root"
-cp session/profile.json session/server.py session/player.html session/start.sh "$stage/app/"
+cp session/profile.json session/server.py session/player.html session/start.sh session/limits.sh "$stage/app/"
 cp spike/railway/restart.sh spike/railway/cpu.sh "$stage/root/"
 git rev-parse HEAD > "$stage/app/checkpoint-commit"
-files=(app/profile.json app/server.py app/player.html app/start.sh app/checkpoint-commit
+files=(app/profile.json app/server.py app/player.html app/start.sh app/limits.sh app/checkpoint-commit
        root/restart.sh root/cpu.sh)
 # A sample's folder is replaced whole, so a part dropped from it goes too.
 samples=()
@@ -89,6 +89,8 @@ echo "refresh: copying $(git rev-parse --short HEAD) into sandbox $id"
 tar czf - -C "$stage" --owner=0 --group=0 "${files[@]}" | x "$id" 'tar xzf - -C /'
 [ "$(x "$id" "cd / && sha256sum ${files[*]}" </dev/null)" = "$want" ] ||
   { echo "refresh: the files in sandbox $id don't match; not saving" >&2; exit 1; }
+# The user the app runs as, with the Android CLI in its home (session/limits.sh).
+x "$id" 'bash /app/limits.sh prepare' </dev/null
 railway sandbox checkpoint create "$CHECKPOINT" --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null
 railway sandbox destroy --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null >/dev/null 2>&1 || true
 
@@ -100,4 +102,6 @@ if [ "$got" != "$want" ]; then
   diff <(echo "$want") <(echo "$got") >&2 || true
   exit 1
 fi
+x "$id" 'id phone >/dev/null && test -L /root/.android' </dev/null ||
+  { echo "refresh: a fresh boot of $CHECKPOINT has no user for the app (limits.sh prepare)" >&2; exit 1; }
 echo "refresh: $CHECKPOINT holds $(git rev-parse --short HEAD); checked on a fresh boot"

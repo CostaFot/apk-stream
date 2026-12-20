@@ -27,7 +27,8 @@ GET /logcat?n= is the end of the app's log.
 
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
 APP_EVENTS (apksim's stdout, which start.sh copies to a file), APP_ORIENTATION
-(written "landscape" to have start.sh run the app on its side).
+(written "landscape" to have start.sh run the app on its side), APKSIM_SOCK
+(the app's control socket, when the app runs as another user).
 """
 
 import base64
@@ -56,7 +57,8 @@ H = int(os.environ.get("HEIGHT", "1200"))
 DISPLAY = os.environ.get("DISPLAY", ":99")
 EVENTS = os.environ.get("APP_EVENTS", "/tmp/app.out")
 ORIENTATION = os.environ.get("APP_ORIENTATION", "/tmp/orientation")
-SOCK = os.path.expanduser(f"~/.apksim/run/{os.environ.get('INSTANCE', 's')}/control.sock")
+SOCK = os.environ.get("APKSIM_SOCK") or os.path.expanduser(
+    f"~/.apksim/run/{os.environ.get('INSTANCE', 's')}/control.sock")
 PAGE = (Path(__file__).parent / "player.html").read_bytes()
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 F_SETPIPE_SZ = 1031

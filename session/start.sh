@@ -32,7 +32,16 @@ json.dump(p, open(sys.argv[2], "w"))' /app/profile.json /tmp/profile-landscape.j
 # Both from the APK survey (spike/FINDINGS.md).
 export DISPLAY=:99 GLIBC_TUNABLES=glibc.rtld.execstack=2
 
-apksim() { android --no-metrics apksim -- "$@"; }
+# On Railway the app runs as APP_USER, in the cgroup limits.sh set up, so
+# nothing it does can lift the caps on what it costs; in podman, as whoever
+# runs this. It doesn't get the stream's token.
+as_app() {
+  if [ -z "${APP_USER:-}" ]; then "$@"; return; fi
+  sh -c 'echo $$ > /sys/fs/cgroup/app/cgroup.procs && exec "$@"' as_app \
+    setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups --no-new-privs \
+    env -u STREAM_TOKEN HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"
+}
+apksim() { as_app android --no-metrics apksim -- "$@"; }
 
 # A line starting "apk-stream: " is for the front door, which shows it to the
 # player instead of waiting for a frame that won't come.
@@ -42,12 +51,12 @@ install_parts() {
   apksim adbd --instance s --headless > /tmp/adbd.log 2>&1 &
   local adbd=$! out pkg
   for _ in $(seq 1 60); do
-    adb devices 2>/dev/null | grep -q '^emulator-5554[[:space:]]*device' && break
+    as_app adb devices 2>/dev/null | grep -q '^emulator-5554[[:space:]]*device' && break
     sleep 0.5
   done
-  out=$(adb -s emulator-5554 install-multiple /app/parts/*.apk 2>&1)
+  out=$(as_app adb -s emulator-5554 install-multiple /app/parts/*.apk 2>&1)
   echo "$out" >&2
-  adb kill-server >/dev/null 2>&1
+  as_app adb kill-server >/dev/null 2>&1
   kill "$adbd"; wait "$adbd" 2>/dev/null
   if ! grep -q '^Success' <<< "$out"; then
     why=$(grep -o 'INSTALL_[A-Z_]*[^]]*' <<< "$out" | head -1)
@@ -55,7 +64,7 @@ install_parts() {
     return 1
   fi
   # The front door names the base part base.apk.
-  pkg=$(android --no-metrics analyze --analysis=basic --format=json /app/parts/base.apk |
+  pkg=$(as_app android --no-metrics analyze --analysis=basic --format=json /app/parts/base.apk |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["basic"]["appInfo"]["packageName"])')
   [ -n "$pkg" ] || { echo "apk-stream: couldn't read the package name from base.apk" >&2; return 1; }
   echo "$pkg"
@@ -84,4 +93,7 @@ if [ "${APP[0]}" != run ] || [ -n "${APP[1]}" ]; then
   ) &
 fi
 
+# server.py stays root, outside the app's caps, and finds the app's socket in
+# the app's home.
+[ -n "${APP_USER:-}" ] && export APKSIM_SOCK="/home/$APP_USER/.apksim/run/s/control.sock"
 exec python3 /app/server.py

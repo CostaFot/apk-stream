@@ -209,10 +209,13 @@ class Railway:
             else:
                 self._copy_in(sid, path, step)
             step("start", "waiting for the app's first frame")
+            # limits.sh caps what the app may cost (CPU, memory, what it sends)
+            # and makes the user it runs as; without it nothing starts.
             # Only start.sh goes in the background: a backgrounded list would
             # keep exec's output open, and exec would never return.
             self._exec(sid, (
-                "cd /app; export PATH=/root/.local/bin:$PATH ANDROID_CLI_APKSIM=1 "
+                "cd /app; bash /app/limits.sh || exit 1; "
+                "export PATH=/root/.local/bin:$PATH ANDROID_CLI_APKSIM=1 APP_USER=phone "
                 "LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PORT=8080 FPS=30 APP_EXTRAS= "
                 f"STREAM_TOKEN={token}; "
                 "setsid nohup bash /app/start.sh > /tmp/session.log 2>&1 < /dev/null &"), timeout=60)

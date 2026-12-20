@@ -48,7 +48,7 @@ machine I own.
 
 ## Not a Phone
 
-The sample app. A hardware test for a phone that isn't there: sixteen tests, and each
+The sample app. A hardware test for a phone that isn't there: seventeen tests, and each
 one marks itself PASS, FAKE or NONE.
 
 <!-- shot: the player's Screenshot after Tilt, Location (London), Camera, Network and Battery were opened on an offline staging device; Camera's screen through /mcp's screenshot -->

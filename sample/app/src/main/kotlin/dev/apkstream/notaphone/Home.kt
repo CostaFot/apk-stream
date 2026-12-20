@@ -239,6 +239,7 @@ fun TestPage(test: Test, onBack: () -> Unit) {
         Test.VIBRATE -> VibrateTest()
         Test.NETWORK -> NetworkTest()
         Test.BATTERY -> BatteryTest()
+        Test.CRASH -> CrashTest()
       }
     }
   }

@@ -35,6 +35,7 @@ class MainActivity : ComponentActivity() {
     enableEdgeToEdge()
     super.onCreate(savedInstanceState)
     Lab.born // starts the clock on first launch
+    Breakdown.cameBack(this)
     setContent { NotAPhoneTheme { App() } }
   }
 }

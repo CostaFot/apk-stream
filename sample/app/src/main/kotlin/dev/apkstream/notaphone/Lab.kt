@@ -29,6 +29,7 @@ enum class Test(val title: String, val ask: String) {
   VIBRATE("Vibrate", "Make it buzz"),
   NETWORK("Network", "Phone home"),
   BATTERY("Battery", "Check the charge"),
+  CRASH("Crash", "Break it on purpose"),
 }
 
 /**

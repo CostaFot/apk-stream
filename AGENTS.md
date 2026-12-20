@@ -56,7 +56,9 @@ session ends.
   - `og.png`: the share image, taken from a staging sandbox.
 - `sample/`: Not a Phone, our sample app (Compose, release build). Sixteen
   hardware tests that show what the stream does and say what it can't (sound,
-  two fingers, a camera); a test that can tell marks itself. `sample/build.sh`
+  two fingers, a camera); a test that can tell marks itself. The seventeenth,
+  Crash, falls over on purpose (an uncaught exception, or an ANR) after a log
+  line at every level tagged `NotAPhone`, for testing Logcat. `sample/build.sh`
   builds the APK and the split set into `frontdoor/samples/` (parts picked by
   the front door's own code); commit those with the source.
 - `assets/screenshots/`: the README's pictures. The `<!-- shot: -->` comment

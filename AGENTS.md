@@ -28,6 +28,10 @@ session ends.
     `dump-views`).
   - `player.html` decodes with WebCodecs: Back, Rotate, Dark mode, Tilt,
     Location, Screenshot, and the latency probe (`&probe=1`).
+  - `prefetch.py`: on Railway, the front door's first exec in a new
+    sandbox starts it; it reads what a start reads from the cold disk
+    (`/app/prefetch.list`, made by `spike/railway/warm.sh`), 32 reads at a
+    time, while the APK travels.
   - `limits.sh` runs first as root on Railway: the app runs as the user
     `phone`, held to 2 vCPU, 3 GB and 1 Mbit/s sent on average, with no mail
     ports and no private network.
@@ -56,7 +60,9 @@ session ends.
 - `spike/`: exploration and ops scripts.
   - `railway/`: `setup.sh` builds a checkpoint from scratch, `refresh.sh`
     copies files into it, `staging.sh` and `try.sh` for staging, and the
-    scripts they put in the sandbox.
+    scripts they put in the sandbox. Both run `warm.sh` before saving: it
+    starts a phone twice, leaving droidsim's caches (the unpacked WebView,
+    fonts, shaders) and `/app/prefetch.list` (`pagemap.py`) on the disk.
   - `survey/`: runs a batch of F-Droid APKs (`pick.py`) and records which
     start.
   - `ctl.py` (control-socket client), `measure.py`, `encode.py`,
@@ -107,7 +113,7 @@ Railway project `apk-stream`. Deploy nowhere but Railway without asking.
 - **Phones**: sandboxes made from the checkpoint `apk-stream-session`. A
   push to `main` that changes `session/` or `frontdoor/samples/` refreshes it
   through `.github/workflows/checkpoint.yml` (`spike/railway/refresh.sh`,
-  ~25 s: copies the files in, saves, checks a fresh boot). `refresh.sh`
+  ~1 min: copies the files in, `warm.sh`, saves, checks a fresh boot). `refresh.sh`
   copies files only: a package change in `session/Dockerfile` needs
   `setup.sh`'s apt line run in the checkpoint too. `/app/checkpoint-commit`
   in a phone says which commit it runs.
@@ -210,6 +216,10 @@ staging's checkpoint whole.
 - A split-set sample in `frontdoor/samples/<name>/` reaches the checkpoint at
   `/app/samples/<name>` through `refresh.sh`; one kept out of git goes in by
   hand (sandbox from the checkpoint, copy it in, checkpoint again).
+- In a Railway sandbox `python3` on PATH is a mise shim (a 216 MB binary,
+  read cold on a fresh boot); scripts there use `/usr/bin/python3`.
+- A sandbox's disk comes up cold and reads ~100 MB/s for one reader, ~400-500
+  MB/s for 32: read ahead in parallel, never one file after another.
 - Railway sandboxes: `railway sandbox exec` passes stdin through (use it to
   copy files in) and waits for it to close, so give it `/dev/null` when there
   is nothing to send, `--detach` included. Flags like `-p`/`-e` go before

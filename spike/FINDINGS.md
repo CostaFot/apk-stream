@@ -431,7 +431,15 @@ sample's 540x1200 PNG (38–51 KB), served as a download named the way
 Android names screenshots.
 
 Seen on the way: two `rotate`s sent back to back left the window flipping
-between portrait and landscape for good (COS-410).
+between portrait and landscape for good (COS-410). server.py moved the
+window to each `display-changed` line's size in turn, so it was one turn
+behind, and apksim takes any change to its window's size as the player
+resizing it: it resized the display to match (`rotation=0
+reason=host_window_1200x540_at_scale_1.0`) and printed another line, which
+the next move answered. Fixed 2026-12-20: server.py waits 0.2 s after the
+last line and uses only the newest size, and it never moves the window for a
+`host_window` line, which the window already matches. Two, three or more quick
+Rotates now settle on the last one with no `host_window` lines.
 
 ## What an app sees: the sample app
 
@@ -478,7 +486,13 @@ installs is 7 parts, 2.2 MB: base, x86_64, tvdpi and four languages.
 Seen on the way: a Rotate sent while the app was restarting turned the
 display to 1200x540 but left the window at 540x1200, so the picture came out
 squashed until the next turn. `server.py` follows the window from apksim's
-`display-changed` line, and none was printed.
+`display-changed` line, and none was printed. The reason (COS-409): the
+`rotate` waited for the control socket and reached the new run as it
+started. apksim turned the display and then failed with `unable to assign
+nonce handle: system_server/display_info`. Since 2026-12-20 server.py ignores
+Rotate between a run's `DROIDSIM-RUN exit` line and the next run's `resumed`
+line. Rotates 0.3, 1.2 and 2 s after a Back that quit the app did nothing, and
+one 4 s after turned the app as usual.
 
 ## Agents: the screen as text
 

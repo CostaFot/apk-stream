@@ -141,18 +141,30 @@ class Window:
     that is landscape from the start (start.sh reads ORIENTATION).
 
     An app that asked for an orientation holds it, as on a phone: Rotate is
-    off from then on (apksim's rotate would turn it anyway)."""
+    off from then on (apksim's rotate would turn it anyway).
+
+    Rotate is off too while the app restarts, from its run's "exit" line to
+    the next one's "resumed" (up): a rotate that lands while apksim starts
+    turns the display, then fails without saying so (COS-409).
+
+    Only the newest size is acted on: apksim takes each move of its window as
+    the player resizing it, and resizes the display to match. Moving it to an
+    older size, after two quick turns, started a chase that never ended
+    (COS-410). A "host_window" line is the display following such a move, so
+    the window is already that size."""
 
     OPENED = re.compile(rb"^DROIDSIM-RUN window .*?\bwindow=(\d+)x(\d+)\b.*?\bx11=(0x[0-9a-f]+)")
     TURNED = re.compile(rb"^DROIDSIM-RUN display-changed size=(\d+)x(\d+)")
+    UP = re.compile(rb"^DROIDSIM-RUN (resumed|exit)\b")
     ROTATION = re.compile(rb"\brotation=(\d+)")
     TITLE = re.compile(rb"\btitle=(.*)$")
     ASKED = re.compile(rb"\breason=requestedOrientation")
     TAKEN = re.compile(rb"\brelaunched=0\b")
+    MOVED = re.compile(rb"\breason=host_window_")
 
     def __init__(self, w, h):
         self.size, self.seq, self.xid, self.opened, self.locked = (w, h), 0, None, 0.0, False
-        self.rotation, self.title = 0, ""
+        self.rotation, self.title, self.up = 0, "", False
         self.x11 = ctypes.CDLL("libX11.so.6")
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
@@ -180,43 +192,58 @@ class Window:
         while not os.path.exists(EVENTS):
             time.sleep(0.2)
         with open(EVENTS, "rb") as f:
-            buf = b""
+            buf, pending, due = b"", None, 0.0
             while True:
                 chunk = f.read(65536)
                 if not chunk:
+                    # apksim resizes the window just after it says so: once
+                    # nothing newer has come for a moment, take the last size.
+                    if pending and time.monotonic() >= due:
+                        self.settle(*pending)
+                        pending = None
                     time.sleep(0.05)
                     continue
                 buf += chunk
                 *lines, buf = buf.split(b"\n")
                 for line in lines:
-                    if m := self.OPENED.match(line):
-                        self.xid, self.opened, self.rotation = int(m[3], 16), time.monotonic(), 0
-                        if t := self.TITLE.search(line):
-                            self.title = t[1].decode(errors="replace").strip()
-                    elif m := self.TURNED.match(line):
-                        if r := self.ROTATION.search(line):
-                            self.rotation = int(r[1])
-                    else:
-                        continue
-                    # The app came up again, or the display turned: put the
-                    # world back (Device).
-                    opened = m.re is self.OPENED
-                    threading.Thread(target=_quietly, args=(device.restore, opened), daemon=True).start()
-                    size = (int(m[1]), int(m[2]))
-                    asked = m.re is self.TURNED and self.ASKED.search(line)
-                    if asked and not self.locked:
-                        self.locked, self.seq = True, self.seq + 1  # viewers hear it with the size
-                    if (asked and size[0] > size[1] and self.TAKEN.search(line)
-                            and time.monotonic() - self.opened < 5 and not os.path.exists(ORIENTATION)):
-                        print("the app asked for landscape as it started; starting it again on its side", flush=True)
-                        Path(ORIENTATION).write_text("landscape\n")
-                        _quietly(ctl.cmd, "quit")
-                    time.sleep(0.2)  # apksim resizes the window just after it says so
-                    if self.xid:
-                        self.place(*size)
-                    if size != self.size:
-                        print(f"window {self.size[0]}x{self.size[1]} -> {size[0]}x{size[1]}", flush=True)
-                        self.size, self.seq = size, self.seq + 1
+                    if size := self.read(line):
+                        pending, due = (size, not self.MOVED.search(line)), time.monotonic() + 0.2
+
+    def read(self, line):
+        """Take in one line of apksim's; the window's new size, if it has one."""
+        if m := self.UP.match(line):
+            self.up = m[1] == b"resumed"
+            return None
+        if m := self.OPENED.match(line):
+            self.xid, self.opened, self.rotation = int(m[3], 16), time.monotonic(), 0
+            if t := self.TITLE.search(line):
+                self.title = t[1].decode(errors="replace").strip()
+        elif m := self.TURNED.match(line):
+            if r := self.ROTATION.search(line):
+                self.rotation = int(r[1])
+        else:
+            return None
+        # The app came up again, or the display turned: put the world back
+        # (Device).
+        opened = m.re is self.OPENED
+        threading.Thread(target=_quietly, args=(device.restore, opened), daemon=True).start()
+        size = (int(m[1]), int(m[2]))
+        asked = m.re is self.TURNED and self.ASKED.search(line)
+        if asked and not self.locked:
+            self.locked, self.seq = True, self.seq + 1  # viewers hear it with the size
+        if (asked and size[0] > size[1] and self.TAKEN.search(line)
+                and time.monotonic() - self.opened < 5 and not os.path.exists(ORIENTATION)):
+            print("the app asked for landscape as it started; starting it again on its side", flush=True)
+            Path(ORIENTATION).write_text("landscape\n")
+            _quietly(ctl.cmd, "quit")
+        return size
+
+    def settle(self, size, move):
+        if move and self.xid:
+            self.place(*size)
+        if size != self.size:
+            print(f"window {self.size[0]}x{self.size[1]} -> {size[0]}x{size[1]}", flush=True)
+            self.size, self.seq = size, self.seq + 1
 
 
 G = 9.80665
@@ -382,9 +409,10 @@ def handle_input(msg: dict, ws: WebSocket):
         ctl.cmd(f"input key {msg['k']}")
     elif t == "text":
         ctl.cmd("input text " + json.dumps(msg["s"]))
-    elif t == "rotate" and not window.locked:
+    elif t == "rotate" and not window.locked and window.up:
         turned = json.loads(ctl.cmd("display"))["rotation"] in (90, 270)
-        ctl.cmd("rotate 0" if turned else "rotate 90")
+        if window.up:  # the app may have gone while that waited for the socket
+            ctl.cmd("rotate 0" if turned else "rotate 90")
     elif t == "night":
         ctl.cmd("night yes" if msg.get("on") else "night no")
         send_night(ws)

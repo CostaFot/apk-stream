@@ -5,23 +5,24 @@
 
 An Android device on the browser. Kind of.
 
-Upload an APK at **[apk-stream.costafotiadis.com](https://apk-stream.costafotiadis.com)** and use it in
+Run an APK at **[apk-stream.costafotiadis.com](https://apk-stream.costafotiadis.com)** and use it in
 the tab. No emulator: apksim, a hidden command in the Android CLI, runs Android 17 as a plain
 Linux process. The screen comes to you as video, your taps go the other way.
 
 ## Try it
 
-Drop an `.apk` on the page, or a split set (`.apkm`, `.xapk`, `.apks`). No APK handy?
-Press **Not a Phone**.
+Press **Not a Phone**, the sample. With the password, drop an `.apk` on the page, or a
+split set (`.apkm`, `.xapk`, `.apks`).
 
 | | |
 |---|---|
 | A session | 10 minutes, or until you close the tab |
 | An address | one device at a time, 30 minutes a day |
 | Everyone | 4 hours of device time a day, shared. The header counts it down |
+| Your own APK | needs the password |
 | Internet | none, without the password |
 
-Why no internet? I like a stress-free life of not worrying what strangers do on a
+Why the password? I like a stress-free life of not worrying what strangers do on a
 machine I own.
 
 ## Using it
@@ -80,7 +81,7 @@ claude mcp add --transport http apk-stream https://apk-stream.costafotiadis.com/
 Your agent can start a device, read the screen as text, tap, type, swipe, make
 it a tablet or a foldable, take screenshots and read logcat. Every device it
 starts has a watch link: the same page you get, so you can watch it work and
-take over. Without a key, its devices are offline.
+take over. Without a key, it gets the sample, with no internet.
 
 ## How it works
 

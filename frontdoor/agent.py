@@ -14,11 +14,12 @@ to read or touch, with its centre in display pixels. After the first look an
 action answers with only what changed, which keeps an agent's context small.
 
 Keys: AGENT_KEYS, "name=key,name=key" (one per developer), and optional: an
-agent with a key gets phones with internet; one without (no Authorization
-header) gets offline phones and the same per-address limits as the page
-without the password, and is known by its address. A phone belongs to the
-key, or the address, that started it. On localhost with no AGENT_KEYS, every
-phone is online. Phones count against MAX_PHONES and DAILY_PHONE_HOURS like
+agent with a key uploads its own app and gets phones with internet; one
+without (no Authorization header) gets the samples on offline phones and the
+same per-address limits as the page without the password, and is known by its
+address. A phone belongs to the key, or the address, that started it. On
+localhost with no AGENT_KEYS, every phone is online and any agent uploads.
+Phones count against MAX_PHONES and DAILY_PHONE_HOURS like
 the page's. Nobody's
 page polls an agent's phone, so its heartbeat is the agent's calls, and it
 stops after AGENT_IDLE_SECONDS (300) without one.
@@ -55,8 +56,8 @@ ABOUT = ("Android phones in the cloud: start one for an APK, read its screen as 
          "and swipe, make it a tablet or a foldable, and share a link where a person can watch. "
          "Start with start_phone, then look. "
          "Calls on one phone run one at a time, in the order they arrive, so don't send them in "
-         "parallel: to do several things in a row, use steps. Without a key, a phone's app has no "
-         "internet.")
+         "parallel: to do several things in a row, use steps. Without a key, only the samples "
+         "run, and without internet.")
 
 PHONE = {"type": "string", "description": "The phone's ID, from start_phone."}
 # The player's Size presets (session/player.html), as the device is held
@@ -82,9 +83,9 @@ STEP = {
 TOOLS = [
     {"name": "start_phone",
      "description": "Start an Android phone (Android 17, x86_64, no Play Services). For your own "
-                    "app, call it without sample: the answer has a one-time URL to upload the APK "
-                    "or split set (.apk, .apks, .apkm, .xapk) to with curl -T, after which the "
-                    "phone starts. With sample, it runs a ready app. Either way, then call look. "
+                    "app, which needs a key, call it without sample: the answer has a one-time "
+                    "URL to upload the APK or split set (.apk, .apks, .apkm, .xapk) to with "
+                    "curl -T, after which the phone starts. With sample, it runs a ready app. Either way, then call look. "
                     "A phone lasts a few minutes; stop it with stop_phone when done.",
      "inputSchema": {"type": "object", "properties": {
          "sample": {"type": "string", "description": "A ready app instead of an upload: "
@@ -298,7 +299,7 @@ def upload(handler, token, filename):
     elif size > door.MAX_UPLOAD:
         refusal = 413, f"It is {size / 1e6:.0f} MB; the limit is {door.MAX_UPLOAD / 1e6:.0f} MB."
     else:
-        refusal = (None if slot["online"] else door.ip_refusal(slot["ip"])) or door.capacity_refusal()
+        refusal = door.capacity_refusal()    # start_phone gave the URL to a key's agent only
     if refusal:
         if 0 < size <= door.MAX_UPLOAD:
             handler._drain(size)
@@ -329,6 +330,10 @@ def upload(handler, token, filename):
 # --- the tools -------------------------------------------------------------
 
 def start_phone(args, ctx):
+    if not args.get("sample") and not ctx["online"]:
+        raise Refused("Your own APK needs a key (the Authorization header). Without one, start "
+                      "a sample: " + ", ".join(k for k, v in door.SAMPLES.items()
+                                                if not v.get("hidden")) + ".")
     refusal = (None if ctx["online"] else door.ip_refusal(ctx["ip"])) or door.capacity_refusal()
     if refusal:
         raise Refused(refusal[1])

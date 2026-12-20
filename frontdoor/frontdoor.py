@@ -29,11 +29,15 @@ it keeps the base, the x86_64 split and the density split closest to the
 phone's, and the phone installs them together. The page also offers
 the apps in samples/ (SAMPLES below) to run without an upload.
 
-Anyone may start a phone, but without FRONTDOOR_PASSWORD (or an agent key)
-its app gets no internet (session/limits.sh): nearly every way to abuse a
-phone goes through its network. The password only unlocks internet, for
-people Costa trusts, and their phones don't count against the per-address
-limits. On localhost with no password set, every phone is online.
+Anyone may start a sample, on a phone whose app gets no internet
+(session/limits.sh). An app of one's own needs FRONTDOOR_PASSWORD (or an
+agent key): an upload is anybody's code and anybody's zip file, and nearly
+every way to abuse a phone goes through its network. The password is for
+people Costa trusts: with it the upload is taken, the app gets internet, and
+the phone doesn't count against the per-address limits. Without it an upload
+is refused before its body is read. On localhost with no password set, anyone
+uploads and every phone is online; a server with no password set takes no
+uploads at all.
 SWEEP_ON_START=1 destroys every sandbox in the environment at start-up, for
 the ones a crash left running: set it only where nothing else makes them.
 
@@ -75,9 +79,12 @@ USAGE_FILE = os.environ.get("USAGE_FILE") or (
     os.path.join(os.environ["RAILWAY_VOLUME_MOUNT_PATH"], "usage.json")
     if os.environ.get("RAILWAY_VOLUME_MOUNT_PATH") else "")
 LOCAL = HOST in ("127.0.0.1", "localhost", "::1")
-# Whether a phone's app reaches the internet: always (here, with no password),
-# with the password, or never (a server with no password).
+# Whether a phone's app reaches the internet, and with it who may upload an
+# app of their own: always (here, with no password), with the password, or
+# never (a server with no password).
 INTERNET = "password" if PASSWORD else ("always" if LOCAL else "never")
+NO_UPLOAD = {"password": (401, "Your own APK needs the password. The samples run without it."),
+             "never": (403, "Uploads are off here. Try a sample.")}
 FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 minutes
 
 # Ready-to-run apps, so a visitor doesn't need one of their own. An entry is
@@ -696,14 +703,18 @@ class Handler(BaseHTTPRequestHandler):
         fwd = self.headers.get("X-Forwarded-For")
         return fwd.split(",")[0].strip() if fwd else self.client_address[0]
 
-    def _access(self):
-        """(refusal or None, online). Without the password a phone starts
-        offline, within the address's limits; with it, online; a wrong one is
-        refused, and five in ten minutes lock the address out."""
+    def _access(self, upload):
+        """(refusal or None, online). Without the password a sample starts
+        offline, within the address's limits, and an upload is refused; with
+        it, either starts online; a wrong one is refused, and five in ten
+        minutes lock the address out."""
         given = unquote(self.headers.get("X-Password") or "")
-        if INTERNET != "password":
-            return (None, True) if INTERNET == "always" else (ip_refusal(self._client()), False)
-        if not given:
+        if INTERNET == "always":
+            return None, True
+        if INTERNET == "never" or not given:
+            if upload:
+                self.close_connection = True   # nor the body from a stranger
+                return NO_UPLOAD[INTERNET], False
             return ip_refusal(self._client()), False
         now, who = time.time(), self._client()
         fails = FAILS[who] = [t for t in FAILS.get(who, []) if now - t < 600]
@@ -714,11 +725,12 @@ class Handler(BaseHTTPRequestHandler):
             return None, True
         fails.append(now)
         time.sleep(1)
-        return (401, "Wrong password. Leave it empty for a device without internet."), False
+        return (401, "Wrong password." + ("" if upload else " Leave it empty for a device "
+                                                           "without internet.")), False
 
     def _upload(self):
-        """A phone for the uploaded APK or split set, or with X-Sample and no
-        body, for a sample."""
+        """A phone for the uploaded APK or split set (which needs the
+        password, _access()), or with X-Sample and no body, for a sample."""
         size = int(self.headers.get("Content-Length") or 0)
         filename = os.path.basename(unquote(self.headers.get("X-Filename") or "app.apk"))[:120]
         sample_id = self.headers.get("X-Sample")
@@ -726,7 +738,7 @@ class Handler(BaseHTTPRequestHandler):
         if sample_id and not sample:
             self._drain(min(size, MAX_UPLOAD))
             return self._json(404, {"error": f"There's no sample called {sample_id}."})
-        refusal, online = self._access()
+        refusal, online = self._access(upload=not sample)
         refusal = refusal or capacity_refusal()
         if refusal:
             if not self.close_connection and 0 < size <= MAX_UPLOAD:

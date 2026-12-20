@@ -136,17 +136,24 @@ Railway project `apk-stream`. Deploy nowhere but Railway without asking.
 
 Every deploy ends running phones (`SWEEP_ON_START=1` destroys every sandbox
 in the environment), so don't keep hand-made sandboxes there across a
-redeploy. To deploy uncommitted work for a test:
+redeploy. To deploy uncommitted work for a test, from the repo root (add
+`-e staging` for staging; the service's root directory is `/frontdoor`, so
+`--path-as-root` fails the build with "directory …/frontdoor does not
+exist"):
 
 ```bash
-railway up frontdoor --path-as-root --service frontdoor --detach
+railway up --service frontdoor --detach
 ```
 
 ### Who gets what
 
-Anyone may start a phone, but its app gets no internet unless the page is
-given the password or an agent uses a key from `AGENT_KEYS`: nearly every
-way to abuse a phone goes through its network. Offline phones are limited
+Anyone may start a sample, on a phone with no internet. An upload needs
+the page's password or an agent's key from `AGENT_KEYS`, and with either the
+app gets internet too: an uploaded app is anybody's code and anybody's zip
+file, parsed by the front door, and nearly every way to abuse a phone goes
+through its network (COS-426 has the review that led here). Without the
+password an upload is refused before its body is read (`_access()` in
+`frontdoor.py`, `start_phone` in `agent.py`). Offline phones are limited
 per address (1 at once, 30 minutes a day, from `X-Real-IP`, set by Railway's
 edge). Each phone's address, app and network go in the service log, for
 abuse reports.

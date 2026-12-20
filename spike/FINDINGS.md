@@ -665,6 +665,18 @@ resolution", UDP to 1.1.1.1 gives EPERM. The VM's own vsock services (ports
 even be made ("Address family not supported"). The app still starts and
 runs the same; the page says "No internet on this one."
 
+**Uploads need the password (COS-426).** Since 2026-12-20 only a sample
+starts without the password or an agent key. A review that day found the
+front door easy to knock over with an upload. Python's `zipfile` keeps every
+entry of a zip's directory in memory: a 54 MB zip of a million empty entries
+took 516 MB, so about 5 GB at the 512 MB limit. `universal.apk` is unpacked
+with no size cap. And the limits are checked before the body is read, so
+uploads sent together all pass them. None of that is fixed: a stranger's
+upload is refused before its body is read, and whoever has the password is
+trusted. The same goes for what an app could try from inside its sandbox
+(Xvfb, ffmpeg and server.py run as root beside it): a stranger's code no
+longer runs there, only the samples.
+
 **The visitor's address.** Railway's edge sends `X-Real-IP` and
 `X-Forwarded-For: <visitor>, <edge>` and replaces both whatever the visitor
 sends (an echo server in a sandbox, with forged headers, 2026-12-20). The

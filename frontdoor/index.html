@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>apk-stream</title>
-<meta name="description" content="Run an Android app in a browser tab. Upload an APK, or try the sample.">
+<meta name="description" content="Run an Android app in a browser tab. Try the sample.">
 <meta property="og:title" content="apk-stream">
-<meta property="og:description" content="Run an Android app in a browser tab. Upload an APK, or try the sample.">
+<meta property="og:description" content="Run an Android app in a browser tab. Try the sample.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="__ORIGIN__/">
 <meta property="og:image" content="__ORIGIN__/og.png">
@@ -113,6 +113,7 @@
     outline: 1px dashed #2a3036; outline-offset: -10px; transition: outline-color 120ms, color 120ms;
   }
   .drop:hover, .drop:focus-visible { color: var(--screen-ink); outline-color: #4a555c; }
+  .drop.off { cursor: default; pointer-events: none; }
   .drop.over { color: var(--amber); outline: 1px dashed var(--amber); }
   .drop strong { display: block; font-weight: 500; font-size: 13px; color: inherit; margin-bottom: 4px; }
   .log { margin: 0; padding: 22px 16px; list-style: none; height: 100%; overflow: auto; }
@@ -269,24 +270,32 @@ setInterval(tick, 1000);
 const refreshConfig = () => fetch('/api/config').then(r => r.json()).then(setConfig).catch(() => {});
 setInterval(refreshConfig, 15000);
 
+// Why an APK of your own can't go up, if it can't: the front door takes one
+// only with the password, and none at all where no password is set.
+const noUpload = () => config.internet === 'never' ? 'Uploads are off here. Try a sample.'
+  : config.internet === 'password' && !password ? 'Your own APK needs the password. The samples run without it.' : '';
+
 function showIdle(error) {
   current = null; clearTimers(); unframe(); setState(error ? 'rejected' : 'idle');
   history.replaceState(null, '', '/');
-  screen.innerHTML = `<div class="drop" id="drop" role="button" tabindex="0" aria-label="Choose an APK to run">
+  screen.innerHTML = config.internet === 'never'
+    ? `<div class="drop off"><span><strong>Samples only</strong>no uploads here</span></div>`
+    : `<div class="drop" id="drop" role="button" tabindex="0" aria-label="Choose an APK to run">
     <span><strong>Drop an APK here</strong>or click to choose one</span></div>`;
   caption.textContent = '';
   panel.innerHTML = `
     <h1>An Android device on the browser. Kind of.</h1>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
-    ${config.internet === 'password' ? `<label for="pw">Password, for internet</label>
-      <input type="password" id="pw" autocomplete="current-password" value="${esc(password)}" placeholder="Not needed">` : ''}
+    ${config.internet === 'password' ? `<label for="pw">Password, for your own APK</label>
+      <input type="password" id="pw" autocomplete="current-password" value="${esc(password)}" placeholder="Not needed for samples">` : ''}
     ${config.samples.length ? `<div class="samples"><p class="eyebrow">Samples</p>
       ${config.samples.map(x => `<button class="sample" data-sample="${esc(x.id)}">${esc(x.name)}<span>${esc(x.about)}</span></button>`).join('')}</div>` : ''}
-    <p class="fine">.apk, .apks, .apkm or .xapk, x86_64. ${config.maxMinutes} minutes per session${
-      config.internet === 'always' ? '' : `, ${config.ipMinutes} a day`}.
+    <p class="fine">${config.internet === 'password' ? 'Your own APK (.apk, .apks, .apkm or .xapk, x86_64) needs the password.'
+        : config.internet === 'never' ? '' : '.apk, .apks, .apkm or .xapk, x86_64.'}
+      ${config.maxMinutes} minutes per session${config.internet === 'always' ? '' : `, ${config.ipMinutes} a day`}.
       ${config.internet === 'password' ? 'No internet without the password.'
         : config.internet === 'never' ? 'No internet.' : ''}</p>`;
-  const pick = () => file.click();
+  const pick = () => noUpload() ? showIdle(noUpload()) : file.click();
   panel.querySelectorAll('[data-sample]').forEach(b => {
     b.onclick = () => runSample(config.samples.find(x => x.id === b.dataset.sample));
   });
@@ -298,6 +307,7 @@ function showIdle(error) {
   }
   refreshConfig();
   const drop = $('drop');
+  if (!drop) return;
   drop.onclick = pick;
   drop.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); pick(); } };
 }
@@ -314,7 +324,7 @@ addEventListener('drop', e => {
 });
 file.onchange = () => { if (file.files[0]) upload(file.files[0]); file.value = ''; };
 
-const upload = f => begin(f.name, f.size, 'upload', { body: f,
+const upload = f => noUpload() ? showIdle(noUpload()) : begin(f.name, f.size, 'upload', { body: f,
   headers: { 'X-Filename': encodeURIComponent(f.name), 'Content-Type': 'application/octet-stream' } });
 const runSample = x => begin(x.name, x.size, 'sample', { headers: { 'X-Sample': x.id } });
 
@@ -392,7 +402,7 @@ function render(s) {
     panel.innerHTML = `<p class="eyebrow">Didn’t start</p><h1>${name}</h1>
       <p class="error" role="alert">${esc(s.error)}</p>
       <button id="again">Choose another APK</button>`;
-    $('again').onclick = () => { showIdle(); file.click(); };
+    $('again').onclick = () => { showIdle(); if (!noUpload()) file.click(); };
   } else if (s.state === 'ended') {
     clearInterval(clockTimer); unframe(); caption.textContent = 'switched off';
     screen.innerHTML = `<ol class="log">${s.steps.map(st =>
@@ -491,9 +501,10 @@ function faq() {
       Your taps and keys go back the same way.`],
     ['What happens to my APK?',
      `It’s copied to the device’s machine. When the session ends, the machine is destroyed and the upload is deleted.`],
-    offline && ['My app is not connected to the internet?!',
-     `I like a stress-free life of not worrying what strangers do on a machine I own.
-      ${c.internet === 'password' ? 'The password turns the internet on.' : ''}`],
+    offline && [c.internet === 'password' ? 'Why does my own APK need a password?' : 'Can I run my own APK?',
+     `${c.internet === 'password' ? '' : 'Not here.'}
+      I like a stress-free life of not worrying what strangers do on a machine I own.
+      The samples run without ${c.internet === 'password' ? 'it' : 'one'}, with no internet.`],
     ['Why didn’t my app start?',
      `If it has native code, it needs an x86_64 build of it: an ARM-only APK is turned away before anything starts.
       There’s no Google Play Services, so no Google sign-in, Maps or push notifications.
@@ -504,7 +515,7 @@ function faq() {
       ${c.budgetHours ? `Everyone shares ${plural(c.budgetHours, 'hour')} of device time per day. This costs actual money.` : ''}`],
     ['Can my agent use it?',
      `Yes. Point it at the MCP endpoint, <code>${esc(location.origin)}/mcp</code>. It can start a device, read the screen as text, tap, type, swipe, make it a tablet or a foldable, take screenshots and read logcat.
-      ${offline ? 'Without a key, its devices are offline.' : ''}`],
+      ${offline ? 'Without a key, it gets the samples, with no internet.' : ''}`],
     ['What can’t it do yet?',
      `No sound, no pinch to zoom, and no camera.`],
   ].filter(Boolean);

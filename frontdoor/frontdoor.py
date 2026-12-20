@@ -38,6 +38,11 @@ the phone doesn't count against the per-address limits. Without it an upload
 is refused before its body is read. On localhost with no password set, anyone
 uploads and every phone is online; a server with no password set takes no
 uploads at all.
+A POST or PUT that a browser sends for another site's page is refused
+(Handler._foreign()), so no page elsewhere can start phones from its visitors'
+addresses, or reach a front door running on localhost. A connection that goes
+quiet for TIMEOUT seconds is dropped.
+
 SWEEP_ON_START=1 destroys every sandbox in the environment at start-up, for
 the ones a crash left running: set it only where nothing else makes them.
 
@@ -59,7 +64,7 @@ import time
 import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote
+from urllib.parse import unquote, urlsplit
 
 import agent
 import backends
@@ -70,6 +75,7 @@ PORT = int(os.environ.get("PORT", "8000"))
 IDLE = int(os.environ.get("IDLE_SECONDS", "90"))
 MAX_AGE = int(os.environ.get("MAX_MINUTES", "10")) * 60
 MAX_UPLOAD = 512 * 1024 * 1024
+TIMEOUT = 30                           # seconds a connection may say nothing
 MAX_PHONES = int(os.environ.get("MAX_PHONES", "5"))
 BUDGET = float(os.environ.get("DAILY_PHONE_HOURS", "4")) * 3600
 IP_PHONES = int(os.environ.get("IP_PHONES", "1"))
@@ -588,6 +594,8 @@ def end_all():
 
 
 class Handler(BaseHTTPRequestHandler):
+    timeout = TIMEOUT                   # on every read and write of the socket
+
     def log_message(self, fmt, *args):
         if not str(args[0] if args else "").startswith("GET /api/sessions/"):
             super().log_message(fmt, *args)
@@ -649,7 +657,28 @@ class Handler(BaseHTTPRequestHandler):
         else:
             self._json(404, {"error": "not found"})
 
+    def _foreign(self):
+        """Whether another site's page made a browser send this. A browser
+        puts the page's origin on every POST and PUT, and ours is the Host it
+        was sent to; curl and agents send no Origin. On localhost the Host
+        must be a local name too: a page elsewhere can point its own name at
+        127.0.0.1, and then its origin and the Host agree."""
+        host = (self.headers.get("Host") or "").lower()
+        if LOCAL and urlsplit("//" + host).hostname not in ("localhost", "127.0.0.1", "::1"):
+            return True
+        origin = self.headers.get("Origin")
+        return origin is not None and urlsplit(origin).netloc.lower() != host
+
+    def _refuse_foreign(self):
+        if not self._foreign():
+            return False
+        self.close_connection = True           # whatever it was sending
+        self._json(403, {"error": "That request came from another site."})
+        return True
+
     def do_POST(self):
+        if self._refuse_foreign():
+            return
         path = self.path.split("?")[0]
         if path == "/mcp":
             return agent.mcp(self)
@@ -665,6 +694,8 @@ class Handler(BaseHTTPRequestHandler):
         self._json(404, {"error": "not found"})
 
     def do_PUT(self):                       # curl -T
+        if self._refuse_foreign():
+            return
         if m := re.fullmatch(r"/api/upload/([\w-]+)/([^/]*)", self.path.split("?")[0]):
             return agent.upload(self, m.group(1), m.group(2))
         self._json(404, {"error": "not found"})
@@ -751,16 +782,7 @@ class Handler(BaseHTTPRequestHandler):
         if size > MAX_UPLOAD:
             return self._json(413, {"error": f"{filename} is {size / 1e6:.0f} MB. The limit is "
                                              f"{MAX_UPLOAD / 1e6:.0f} MB."})
-        fd, apk = tempfile.mkstemp(prefix="frontdoor-", suffix=".apk")
-        with os.fdopen(fd, "wb") as f:
-            left = size
-            while left:
-                chunk = self.rfile.read(min(left, 1 << 20))
-                if not chunk:
-                    break
-                f.write(chunk)
-                left -= len(chunk)
-        os.chmod(apk, 0o644)                  # the container reads it as its own root
+        apk = self._take(size)
         try:
             path, info = check_upload(apk, filename)
         except Rejected as e:
@@ -769,6 +791,25 @@ class Handler(BaseHTTPRequestHandler):
         s = Session(path, info, online=online, ip=self._client())
         SESSIONS[s.id] = s
         self._json(201, {"id": s.id})
+
+    def _take(self, size):
+        """The request's body, in a temporary file. A sender that goes quiet
+        times out (handle_one_request() logs it), and the file goes."""
+        fd, apk = tempfile.mkstemp(prefix="frontdoor-", suffix=".apk")
+        try:
+            with os.fdopen(fd, "wb") as f:
+                left = size
+                while left:
+                    chunk = self.rfile.read(min(left, 1 << 20))
+                    if not chunk:
+                        break
+                    f.write(chunk)
+                    left -= len(chunk)
+        except BaseException:
+            os.unlink(apk)
+            raise
+        os.chmod(apk, 0o644)                  # the container reads it as its own root
+        return apk
 
     def _drain(self, size):
         while size:

@@ -158,6 +158,12 @@ per address (1 at once, 30 minutes a day, from `X-Real-IP`, set by Railway's
 edge). Each phone's address, app and network go in the service log, for
 abuse reports.
 
+A POST or PUT a browser sends for another site's page is refused (its
+`Origin` against the `Host`; on localhost the `Host` must be a local name
+too), so a page elsewhere can't start phones from its visitors' addresses or
+reach a front door running on this machine. curl and agents send no `Origin`
+and pass. A connection quiet for 30 s is dropped.
+
 ### What bounds the bill
 
 Each phone costs about $0.32 an hour at worst (the `limits.sh` caps). A

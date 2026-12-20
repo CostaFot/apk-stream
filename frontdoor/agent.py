@@ -34,7 +34,6 @@ import json
 import os
 import re
 import secrets
-import tempfile
 import threading
 import time
 import urllib.error
@@ -305,16 +304,7 @@ def upload(handler, token, filename):
             handler._drain(size)
         return handler._text(refusal[0], refusal[1] + "\n")
     name = os.path.basename(unquote(filename or "")) or "app.apk"
-    fd, apk = tempfile.mkstemp(prefix="frontdoor-", suffix=".apk")
-    with os.fdopen(fd, "wb") as f:
-        left = size
-        while left:
-            chunk = handler.rfile.read(min(left, 1 << 20))
-            if not chunk:
-                break
-            f.write(chunk)
-            left -= len(chunk)
-    os.chmod(apk, 0o644)
+    apk = handler._take(size)
     try:
         path, info = door.check_upload(apk, name[:120])
     except door.Rejected as e:

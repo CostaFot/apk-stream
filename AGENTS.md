@@ -39,7 +39,10 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
   split set, for testing the split install), all in `frontdoor/samples/`; a
   split set runs from the checkpoint, where `refresh.sh` puts it);
   `backends.py` holds the one `start()` call, for podman here or a Railway
-  sandbox per player; `index.html` is the page; `og.png` its share image (Not a Phone's
+  sandbox per player; `index.html` is the page (with Costa's Umami, website `apk-stream`,
+  `10f62f4e-53ec-474f-87e4-1dcdc5ef4409`, counting only
+  apk-stream.costafotiadis.com, every `/s/<id>` folded into `/s/` by
+  `umamiPage`); `og.png` its share image (Not a Phone's
   screen from a staging sandbox, not this machine, which would show its CPU). `agent.py` is the MCP
   endpoint at `/mcp` for other people's agents (COS-412): start a phone,
   read its screen as text (server.py's `/views`, from apksim's
@@ -85,10 +88,17 @@ BACKEND=railway RAILWAY_PROJECT=c10f0f4e-758b-45ff-b493-8bd29fa8ff36 python3 fro
 Ctrl-C stops every phone it started. Locally, with no `FRONTDOOR_PASSWORD`,
 every phone is online and there are no per-address limits.
 
-It also runs as the Railway service `frontdoor` in the apk-stream project
-(`railway domain list -s frontdoor -e production` gives its URL). The
-service follows `main` on GitHub: a push that changes `frontdoor/` deploys
-it (root directory `/frontdoor`, watch path `/frontdoor/**`). The phones run
+It also runs as the Railway service `frontdoor` in the apk-stream project,
+at https://apk-stream.costafotiadis.com (since 2026-12-20: a CNAME
+`apk-stream` → `3cuscuuj.up.railway.app` and a `_railway-verify.apk-stream`
+TXT at Porkbun, which hosts the costafotiadis.com zone; the blog's
+`AGENTS.md` keeps the zone's table). The generated
+`frontdoor-production-3d86bcf8.up.railway.app` still works; keep it, as
+agents set up before the move point their `/mcp` at it. The page builds its
+links (`og:url`, the share image, the MCP address in the FAQ) from the
+request's host, so either address gives the right ones. The service
+follows `main` on GitHub: a push that changes `frontdoor/` deploys it
+(root directory `/frontdoor`, watch path `/frontdoor/**`). The phones run
 from the checkpoint instead, and a push that changes `session/` or
 `frontdoor/samples/` refreshes it: the
 GitHub workflow `checkpoint.yml` runs `spike/railway/refresh.sh` (about 25 s),

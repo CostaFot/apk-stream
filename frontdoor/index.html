@@ -17,6 +17,15 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;500;600&family=Martian+Mono:wght@400;500&display=swap" rel="stylesheet">
+<script>
+  // Umami counts every device's page as one, /s/, not one page per device.
+  function umamiPage(type, p) {
+    const fold = u => u && u.replace(/\/s\/[\w-]+/, '/s/');
+    p.url = fold(p.url); p.referrer = fold(p.referrer);
+    return p;
+  }
+</script>
+<script defer src="https://umami-production-ed35.up.railway.app/script.js" data-website-id="10f62f4e-53ec-474f-87e4-1dcdc5ef4409" data-domains="apk-stream.costafotiadis.com" data-before-send="umamiPage"></script>
 <style>
   :root {
     --mat: #c5d1cf;          /* anti-static bench mat */

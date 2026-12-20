@@ -9,11 +9,14 @@
 #
 # The app runs as APP_USER (phone), not root, so it can't lift any of this:
 #   cgroup /sys/fs/cgroup/app  APP_CPUS (2) vCPU, APP_MEMORY (3G), APP_PIDS (4096)
-#   nft table inet apkstream   on eth0, from the app's sockets only: no mail
-#                              (25, 465, 587), nothing private (Railway's
-#                              network, the metadata address) but DNS, and
-#                              sending held to APP_EGRESS_KBPS (125 kB/s, 1 Mbit/s)
-#                              on average after an APP_EGRESS_BURST_MB (20) start
+#   nft table inet apkstream   on eth0, from the app's sockets only: nothing at
+#                              all, DNS included, unless APP_ONLINE=1 (the
+#                              front door's password or an agent key). Online:
+#                              no mail (25, 465, 587), nothing private
+#                              (Railway's network, the metadata address) but
+#                              DNS, and sending held to APP_EGRESS_KBPS (125
+#                              kB/s, 1 Mbit/s) on average after an
+#                              APP_EGRESS_BURST_MB (20) start
 # The kernel has no qdiscs and no nft limit or quota, so sending is held by a
 # loop here: once the app has sent more than its allowance, its packets are
 # dropped until the allowance catches up. A memory overrun kills the app's
@@ -47,6 +50,10 @@ caps() {
   echo 1 > "$CG/memory.oom.group"
   echo "${APP_PIDS:-4096}" > "$CG/pids.max"
 
+  # Offline, the app's packets are refused at once, so it says "no
+  # connection" instead of waiting on timeouts.
+  local offline=reject
+  [ "${APP_ONLINE:-0}" = 1 ] && offline=
   nft delete table inet apkstream 2>/dev/null || true
   nft -f - <<EOF
 table inet apkstream {
@@ -55,6 +62,7 @@ table inet apkstream {
   chain app {
     jump gate
     counter name "sent"
+    $offline
     ip6 daddr fd12::10 meta l4proto { tcp, udp } th dport 53 accept
     ip daddr { 0.0.0.0/8, 10.0.0.0/8, 100.64.0.0/10, 127.0.0.0/8, 169.254.0.0/16, 172.16.0.0/12, 192.168.0.0/16 } reject
     ip6 daddr { fc00::/7, fe80::/10 } reject
@@ -96,9 +104,13 @@ case "${1:-}" in
     prepare
     caps
     pkill -f 'limits[.]sh hold' || true
-    # Its own output, so the exec that ran this one doesn't wait on it.
-    setsid nohup bash "$0" hold > /tmp/limits.log 2>&1 < /dev/null &
-    echo "limits: app as $APP_USER, ${APP_CPUS:-2} vCPU, ${APP_MEMORY:-3G}," \
-         "sending ${APP_EGRESS_KBPS:-125} kB/s after ${APP_EGRESS_BURST_MB:-20} MB" ;;
+    if [ "${APP_ONLINE:-0}" = 1 ]; then
+      # Its own output, so the exec that ran this one doesn't wait on it.
+      setsid nohup bash "$0" hold > /tmp/limits.log 2>&1 < /dev/null &
+      net="online, sending ${APP_EGRESS_KBPS:-125} kB/s after ${APP_EGRESS_BURST_MB:-20} MB"
+    else
+      net="offline"
+    fi
+    echo "limits: app as $APP_USER, ${APP_CPUS:-2} vCPU, ${APP_MEMORY:-3G}, $net" ;;
   *) echo "usage: limits.sh [prepare]" >&2; exit 2 ;;
 esac

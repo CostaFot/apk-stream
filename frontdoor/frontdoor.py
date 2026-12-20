@@ -9,9 +9,10 @@ RAILWAY_PROJECT (or Railway's own RAILWAY_PROJECT_ID), RAILWAY_ENVIRONMENT
 (or RAILWAY_ENVIRONMENT_ID, else production), CHECKPOINT
 (apk-stream-session), IDLE_SECONDS (90: a phone nobody's page has asked
 about for this long is stopped), MAX_MINUTES (10 per phone), MAX_PHONES (5 at
-once), DAILY_PHONE_HOURS (10: phone time shared by everyone per UTC day; 0 for
-no budget), FRONTDOOR_PASSWORD, SWEEP_ON_START, and for agents AGENT_KEYS and
-AGENT_IDLE_SECONDS (agent.py).
+once), DAILY_PHONE_HOURS (4: phone time shared by everyone per UTC day; 0 for
+no budget), IP_PHONES (1) and IP_MINUTES (30 a day): what one address may run
+without the password, FRONTDOOR_PASSWORD, SWEEP_ON_START, and for agents
+AGENT_KEYS and AGENT_IDLE_SECONDS (agent.py).
 
 The budget is what keeps the Railway bill bounded: Railway's spend limits are
 per workspace, and its hard limit takes every project offline. Phone time
@@ -25,8 +26,11 @@ it keeps the base, the x86_64 split and the density split closest to the
 phone's, and the phone installs them together. The page also offers
 the apps in samples/ (SAMPLES below) to run without an upload.
 
-FRONTDOOR_PASSWORD is asked for on the page before a phone starts. Listening
-anywhere but localhost without one, the front door starts nothing.
+Anyone may start a phone, but without FRONTDOOR_PASSWORD (or an agent key)
+its app gets no internet (session/limits.sh): nearly every way to abuse a
+phone goes through its network. The password only unlocks internet, for
+people Costa trusts, and their phones don't count against the per-address
+limits. On localhost with no password set, every phone is online.
 SWEEP_ON_START=1 destroys every sandbox in the environment at start-up, for
 the ones a crash left running: set it only where nothing else makes them.
 
@@ -60,9 +64,14 @@ IDLE = int(os.environ.get("IDLE_SECONDS", "90"))
 MAX_AGE = int(os.environ.get("MAX_MINUTES", "10")) * 60
 MAX_UPLOAD = 512 * 1024 * 1024
 MAX_PHONES = int(os.environ.get("MAX_PHONES", "5"))
-BUDGET = float(os.environ.get("DAILY_PHONE_HOURS", "10")) * 3600
+BUDGET = float(os.environ.get("DAILY_PHONE_HOURS", "4")) * 3600
+IP_PHONES = int(os.environ.get("IP_PHONES", "1"))
+IP_LIMIT = float(os.environ.get("IP_MINUTES", "30")) * 60
 PASSWORD = os.environ.get("FRONTDOOR_PASSWORD", "")
 LOCAL = HOST in ("127.0.0.1", "localhost", "::1")
+# Whether a phone's app reaches the internet: always (here, with no password),
+# with the password, or never (a server with no password).
+INTERNET = "password" if PASSWORD else ("always" if LOCAL else "never")
 FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 minutes
 
 # Ready-to-run apps, so a visitor doesn't need one of their own. An entry is
@@ -327,13 +336,15 @@ def unpack_set(path, filename):
 
 
 class Session:
-    def __init__(self, path, info, owned=True, preinstalled=None, sid=None, owner=None, idle=IDLE):
+    def __init__(self, path, info, owned=True, preinstalled=None, sid=None, owner=None, idle=IDLE,
+                 online=False, ip=None):
         """path: the APK or the folder holding a split set, deleted at the end
         if owned. preinstalled: a sample's folder in the Railway checkpoint.
-        owner: the agent key that started it (None: the page). idle: seconds
-        without a heartbeat before it stops."""
+        owner: the agent that started it (None: the page). idle: seconds
+        without a heartbeat before it stops. online: the app may reach the
+        internet. ip: the address that asked for it."""
         self.id = sid or secrets.token_urlsafe(9)
-        self.owner, self.idle = owner, idle
+        self.owner, self.idle, self.online, self.ip = owner, idle, online, ip
         self.path, self.owned, self.preinstalled, self.app = path, owned, preinstalled, info
         self.token = secrets.token_urlsafe(18)
         self.created = self.seen = time.time()
@@ -342,6 +353,10 @@ class Session:
         self.ready_at, self.stopped_at = None, None
         self.phone, self.stopper = None, None
         self.lock = threading.Lock()
+        # Who ran what, for an abuse report: the address, the app, the network.
+        print(f"phone {self.id}: {self._describe(info)} for {ip or 'here'}"
+              f"{' (agent ' + owner + ')' if owner else ''}, {'online' if online else 'offline'}",
+              flush=True)
         threading.Thread(target=self._start, daemon=True).start()
 
     @staticmethod
@@ -366,7 +381,7 @@ class Session:
     def _start(self):
         try:
             phone = BACKEND.start(self.path, self.token, self.step, self._started,
-                                  preinstalled=self.preinstalled)
+                                  preinstalled=self.preinstalled, online=self.online)
         except Exception as e:
             with self.lock:
                 if self.state != "ended":
@@ -410,19 +425,34 @@ class Session:
         return {"id": self.id, "state": self.state, "app": self.app, "steps": self.steps,
                 "error": self.error, "readyAt": self.ready_at, "endedWhy": self.ended_why,
                 "player": self.phone.player if self.state == "ready" else None,
-                "agent": self.owner is not None,
+                "agent": self.owner is not None, "online": self.online,
                 "age": round(time.time() - self.created, 1)}
 
 
 SESSIONS: dict[str, Session] = {}
 
 
-def used_today(now=None):
-    """Phone-seconds used since midnight UTC, by every session."""
+def used_today(now=None, ip=None):
+    """Phone-seconds used since midnight UTC, by every session, or with ip by
+    that address's offline ones."""
     now = now or time.time()
     midnight = now - now % 86400
     return sum(max(0.0, (s.stopped_at or now) - max(s.created, midnight))
-               for s in list(SESSIONS.values()))
+               for s in list(SESSIONS.values()) if ip is None or (s.ip == ip and not s.online))
+
+
+def ip_refusal(ip):
+    """None if this address may start another offline phone, else (code,
+    message), so one person can't use up everyone's day."""
+    running = sum(s.ip == ip and not s.online and s.state in ("starting", "ready")
+                  for s in list(SESSIONS.values()))
+    if IP_PHONES and running >= IP_PHONES:
+        return 429, ("You have a phone running already. End it first." if IP_PHONES == 1 else
+                     f"You have {running} phones running, the most at once. End one first.")
+    if IP_LIMIT and used_today(ip=ip) >= IP_LIMIT:
+        return 429, (f"That’s your {IP_LIMIT / 60:g} minutes of phone time for today. "
+                     "It starts again at midnight UTC.")
+    return None
 
 
 def over_budget():
@@ -462,6 +492,8 @@ def reaper():
         time.sleep(5)
         now = time.time()
         spent = over_budget()
+        out = {s.ip for s in SESSIONS.values() if s.ip and not s.online
+               and s.state in ("starting", "ready") and IP_LIMIT and used_today(now, s.ip) >= IP_LIMIT}
         for s in list(SESSIONS.values()):
             if s.state in ("starting", "ready"):
                 if now - s.seen > s.idle:
@@ -471,6 +503,8 @@ def reaper():
                     s.end(f"it reached the {MAX_AGE // 60}-minute limit")
                 elif spent:
                     s.end("today’s phone time ran out")
+                elif s.ip in out and not s.online:
+                    s.end(f"your {IP_LIMIT / 60:g} minutes for today ran out")
 
 
 def end_all():
@@ -517,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
                              "maxMinutes": MAX_AGE // 60, "budgetHours": BUDGET / 3600,
                              "usedHours": round(used_today() / 3600, 4),
                              "running": sum(s.state in ("starting", "ready") for s in SESSIONS.values()),
-                             "needsPassword": bool(PASSWORD) or not LOCAL,
+                             "internet": INTERNET, "ipMinutes": IP_LIMIT / 60,
                              "samples": [{"id": k, "name": v["name"], "about": v["about"],
                                           "size": v["size"]}
                                          for k, v in SAMPLES.items() if not v.get("hidden")]})
@@ -576,26 +610,30 @@ class Handler(BaseHTTPRequestHandler):
         time.sleep(1)
 
     def _client(self):
+        """The visitor's address. Railway's edge adds the one it saw at the end
+        of X-Forwarded-For; anything before that the visitor wrote."""
         fwd = self.headers.get("X-Forwarded-For")
-        return fwd.split(",")[0].strip() if fwd else self.client_address[0]
+        return fwd.split(",")[-1].strip() if fwd else self.client_address[0]
 
-    def _password_refusal(self, size):
-        """None if this upload may start a phone, else (code, message)."""
-        if not PASSWORD:
-            if LOCAL:
-                return None
-            return 503, "No password is set on the server (FRONTDOOR_PASSWORD), so it starts nothing."
+    def _access(self):
+        """(refusal or None, online). Without the password a phone starts
+        offline, within the address's limits; with it, online; a wrong one is
+        refused, and five in ten minutes lock the address out."""
+        given = unquote(self.headers.get("X-Password") or "")
+        if INTERNET != "password":
+            return (None, True) if INTERNET == "always" else (ip_refusal(self._client()), False)
+        if not given:
+            return ip_refusal(self._client()), False
         now, who = time.time(), self._client()
         fails = FAILS[who] = [t for t in FAILS.get(who, []) if now - t < 600]
         if len(fails) >= 5:
             self.close_connection = True       # don't take the body from a guesser
-            return 429, "Too many wrong passwords. Try again in ten minutes."
-        given = unquote(self.headers.get("X-Password") or "")
+            return (429, "Too many wrong passwords. Try again in ten minutes."), False
         if hmac.compare_digest(given.encode(), PASSWORD.encode()):
-            return None
+            return None, True
         fails.append(now)
         time.sleep(1)
-        return 401, "Wrong password." if given else "Enter the password first."
+        return (401, "Wrong password. Leave it empty for a phone without internet."), False
 
     def _upload(self):
         """A phone for the uploaded APK or split set, or with X-Sample and no
@@ -607,13 +645,14 @@ class Handler(BaseHTTPRequestHandler):
         if sample_id and not sample:
             self._drain(min(size, MAX_UPLOAD))
             return self._json(404, {"error": f"There's no sample called {sample_id}."})
-        refusal = self._password_refusal(size) or capacity_refusal()
+        refusal, online = self._access()
+        refusal = refusal or capacity_refusal()
         if refusal:
             if not self.close_connection and 0 < size <= MAX_UPLOAD:
                 self._drain(size)              # so the browser reads the answer
             return self._json(*refusal[:1], {"error": refusal[1]})
         if sample:
-            return self._json(201, {"id": start_sample(sample).id})
+            return self._json(201, {"id": start_sample(sample, online=online, ip=self._client()).id})
         if not size:
             return self._json(400, {"error": "The upload was empty."})
         if size > MAX_UPLOAD:
@@ -634,7 +673,7 @@ class Handler(BaseHTTPRequestHandler):
         except Rejected as e:
             os.unlink(apk)
             return self._json(422, {"error": str(e)})
-        s = Session(path, info)
+        s = Session(path, info, online=online, ip=self._client())
         SESSIONS[s.id] = s
         self._json(201, {"id": s.id})
 
@@ -670,8 +709,7 @@ def main():
     threading.Thread(target=reaper, daemon=True).start()
     if os.environ.get("SWEEP_ON_START") == "1" and BACKEND.name == "railway":
         sweep()                              # before serving, so it can't catch a new phone
-    if not PASSWORD and not LOCAL:
-        print("FRONTDOOR_PASSWORD isn't set: no phone will start", flush=True)
+    print(f"phones' internet: {INTERNET}", flush=True)
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     signal.signal(signal.SIGTERM, _interrupt)
     print(f"front door on http://{HOST}:{PORT}, phones on {BACKEND.where}", flush=True)

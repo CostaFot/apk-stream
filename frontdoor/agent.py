@@ -13,9 +13,13 @@ The screen comes from the phone's server.py (/views, /act): one line per thing
 to read or touch, with its centre in display pixels. After the first look an
 action answers with only what changed, which keeps an agent's context small.
 
-Keys: AGENT_KEYS, "name=key,name=key" (one per developer). A phone belongs to
-the key that started it. On localhost with no AGENT_KEYS, no key is needed.
-Phones count against MAX_PHONES and DAILY_PHONE_HOURS like the page's. Nobody's
+Keys: AGENT_KEYS, "name=key,name=key" (one per developer), and optional: an
+agent with a key gets phones with internet; one without (no Authorization
+header) gets offline phones and the same per-address limits as the page
+without the password, and is known by its address. A phone belongs to the
+key, or the address, that started it. On localhost with no AGENT_KEYS, every
+phone is online. Phones count against MAX_PHONES and DAILY_PHONE_HOURS like
+the page's. Nobody's
 page polls an agent's phone, so its heartbeat is the agent's calls, and it
 stops after AGENT_IDLE_SECONDS (300) without one.
 
@@ -50,7 +54,8 @@ COUNTING = threading.Lock()
 ABOUT = ("Android phones in the cloud: start one for an APK, read its screen as text, tap, type "
          "and swipe, and share a link where a person can watch. Start with start_phone, then look. "
          "Calls on one phone run one at a time, in the order they arrive, so don't send them in "
-         "parallel: to do several things in a row, use steps.")
+         "parallel: to do several things in a row, use steps. Without a key, a phone's app has no "
+         "internet.")
 
 PHONE = {"type": "string", "description": "The phone's ID, from start_phone."}
 TARGET = ("What to touch: a label as look shows it (exact, or a unique part of it, any case), "
@@ -142,13 +147,15 @@ class NotOnScreen(Refused):
 # --- the HTTP side ---------------------------------------------------------
 
 def owner(handler):
-    """The key's name, or None if the request may not use the endpoint."""
-    if not KEYS:
-        return "local" if door.LOCAL else None
+    """(who, online), or None for a wrong key. No key: the address, offline."""
     given = (handler.headers.get("Authorization") or "").removeprefix("Bearer ").strip()
+    if not KEYS and door.LOCAL:
+        return "local", True
+    if not given or not KEYS:
+        return "ip:" + handler._client(), False
     for name, key in KEYS.items():
         if hmac.compare_digest(given.encode(), key.encode()):
-            return name
+            return name, True
     return None
 
 
@@ -161,19 +168,20 @@ def mcp(handler):
     """POST /mcp: one JSON-RPC message (or a batch) in, the answer out."""
     size = int(handler.headers.get("Content-Length") or 0)
     body = handler.rfile.read(size) if 0 < size <= 1 << 20 else b""
+    if handler._client_locked():
+        return handler._json(429, {"error": "Too many wrong keys. Try again in ten minutes."})
     who = owner(handler)
     if who is None:
-        if handler._client_locked():
-            return handler._json(429, {"error": "Too many wrong keys. Try again in ten minutes."})
         handler._failed()
         return handler._json(401, {"jsonrpc": "2.0", "id": None, "error": {
-            "code": -32001, "message": "A key is needed: Authorization: Bearer <key>."}})
+            "code": -32001, "message": "That key is wrong. Leave out the Authorization header "
+                                       "for phones without internet."}})
     try:
         msg = json.loads(body)
     except ValueError:
         return handler._json(400, {"jsonrpc": "2.0", "id": None,
                                    "error": {"code": -32700, "message": "Not JSON."}})
-    ctx = {"owner": who, "base": base_url(handler)}
+    ctx = {"owner": who[0], "online": who[1], "ip": handler._client(), "base": base_url(handler)}
     if isinstance(msg, list):
         out = [r for r in (answer(m, ctx) for m in msg) if r is not None]
         return handler._json(200, out) if out else handler._empty(202)
@@ -262,7 +270,7 @@ def upload(handler, token, filename):
     elif size > door.MAX_UPLOAD:
         refusal = 413, f"It is {size / 1e6:.0f} MB; the limit is {door.MAX_UPLOAD / 1e6:.0f} MB."
     else:
-        refusal = door.capacity_refusal()
+        refusal = (None if slot["online"] else door.ip_refusal(slot["ip"])) or door.capacity_refusal()
     if refusal:
         if 0 < size <= door.MAX_UPLOAD:
             handler._drain(size)
@@ -283,7 +291,8 @@ def upload(handler, token, filename):
     except door.Rejected as e:
         os.unlink(apk)
         return handler._text(422, str(e) + "\n")
-    s = door.Session(path, info, sid=slot["id"], owner=slot["owner"], idle=IDLE)
+    s = door.Session(path, info, sid=slot["id"], owner=slot["owner"], idle=IDLE,
+                     online=slot["online"], ip=slot["ip"])
     door.SESSIONS[s.id] = s
     handler._text(201, f"Phone {s.id} is starting with {door.Session._describe(info)}. "
                        "Call look to see its screen.\n")
@@ -292,7 +301,7 @@ def upload(handler, token, filename):
 # --- the tools -------------------------------------------------------------
 
 def start_phone(args, ctx):
-    refusal = door.capacity_refusal()
+    refusal = (None if ctx["online"] else door.ip_refusal(ctx["ip"])) or door.capacity_refusal()
     if refusal:
         raise Refused(refusal[1])
     sid = secrets.token_urlsafe(9)
@@ -303,13 +312,15 @@ def start_phone(args, ctx):
         if not sample:
             raise Refused(f"There's no sample called {sample_id}. "
                           f"Samples: {', '.join(door.SAMPLES)}.")
-        s = door.start_sample(sample, sid=sid, owner=ctx["owner"], idle=IDLE)
+        s = door.start_sample(sample, sid=sid, owner=ctx["owner"], idle=IDLE,
+                              online=ctx["online"], ip=ctx["ip"])
         return text(f"Phone {s.id} is starting {sample['name']}. Watch it at {watch}\n"
                     "Call look to see its screen (it waits for the phone).")
     token = secrets.token_urlsafe(18)
     for t in [t for t, u in UPLOADS.items() if u["until"] < time.time()]:
         UPLOADS.pop(t, None)
-    UPLOADS[token] = {"id": sid, "owner": ctx["owner"], "until": time.time() + UPLOAD_MINUTES * 60}
+    UPLOADS[token] = {"id": sid, "owner": ctx["owner"], "online": ctx["online"], "ip": ctx["ip"],
+                      "until": time.time() + UPLOAD_MINUTES * 60}
     url = f"{ctx['base']}/api/upload/{token}/"
     return text(f"Phone {sid} is waiting for its app. Upload the APK or split set (the URL works "
                 f"once, for {UPLOAD_MINUTES} minutes):\n\n"

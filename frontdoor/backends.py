@@ -1,11 +1,12 @@
 """Where a player's phone runs.
 
-Everything goes through one call, `backend.start(path, token, step, started)`,
-which returns a Phone (its stream URL and a way to stop it). `path` is an APK,
+Everything goes through one call, `backend.start(path, token, step, started,
+online=...)`, which returns a Phone (its stream URL and a way to stop it). `path` is an APK,
 or a folder holding a split APK set with its base named base.apk; the session
 image takes the first as /app/app.apk and the second as /app/parts. `started(phone)`
 is called as soon as there is something to stop, so a session ended while it
-is still starting stops what was made. Picking a backend is
+is still starting stops what was made. `online`: whether the app may reach
+the internet (on Railway; a podman phone here always can). Picking a backend is
 picking where sessions live: a container on this machine (Podman) or a
 Railway sandbox per player (Railway).
 """
@@ -85,7 +86,7 @@ class Podman:
             raise StartFailed(f"podman {args[0]} failed: {r.stderr.strip()[-300:]}")
         return r.stdout.strip()
 
-    def start(self, path, token, step, started, preinstalled=None):
+    def start(self, path, token, step, started, preinstalled=None, online=True):
         step("boot", "a container from " + self.image)
         into = "/app/parts" if os.path.isdir(path) else "/app/app.apk"
         cid = self._run("run", "-d", "--rm", "-p", "127.0.0.1::8080",
@@ -172,9 +173,10 @@ class Railway:
             time.sleep(1)
         raise StartFailed("The sandbox never got its public address.")
 
-    def start(self, path, token, step, started, preinstalled=None):
+    def start(self, path, token, step, started, preinstalled=None, online=False):
         """preinstalled: a split set already in the checkpoint, at
-        /app/samples/<preinstalled>, to run instead of copying `path` in."""
+        /app/samples/<preinstalled>, to run instead of copying `path` in.
+        online: let the app reach the internet (session/limits.sh)."""
         step("boot", f"a sandbox from checkpoint {self.checkpoint}")
         _, out = self._cli("sandbox", "create", "--checkpoint", self.checkpoint,
                            "--private-network", "--domain", "8080",
@@ -209,12 +211,13 @@ class Railway:
             else:
                 self._copy_in(sid, path, step)
             step("start", "waiting for the app's first frame")
-            # limits.sh caps what the app may cost (CPU, memory, what it sends)
-            # and makes the user it runs as; without it nothing starts.
+            # limits.sh caps what the app may cost (CPU, memory, what it sends),
+            # cuts its network unless online, and makes the user it runs as;
+            # without it nothing starts.
             # Only start.sh goes in the background: a backgrounded list would
             # keep exec's output open, and exec would never return.
             self._exec(sid, (
-                "cd /app; bash /app/limits.sh || exit 1; "
+                f"cd /app; APP_ONLINE={int(online)} bash /app/limits.sh || exit 1; "
                 "export PATH=/root/.local/bin:$PATH ANDROID_CLI_APKSIM=1 APP_USER=phone "
                 "LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PORT=8080 FPS=30 APP_EXTRAS= "
                 f"STREAM_TOKEN={token}; "

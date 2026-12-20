@@ -168,7 +168,7 @@
 <script>
 const $ = id => document.getElementById(id);
 const main = $('main'), screen = $('screen'), panel = $('panel'), caption = $('caption'), file = $('file');
-let config = { where: '', idleSeconds: 90, maxMinutes: 10, budgetHours: 0, usedHours: 0, needsPassword: false, samples: [] };
+let config = { where: '', idleSeconds: 90, maxMinutes: 10, budgetHours: 0, usedHours: 0, internet: 'always', ipMinutes: 0, samples: [] };
 let password = '';
 let current = null, pollTimer = null, clockTimer = null, framed = null;
 
@@ -203,12 +203,15 @@ function showIdle(error) {
   panel.innerHTML = `
     <h1>Run an Android app in this tab.</h1>
     ${error ? `<p class="error" role="alert">${esc(error)}</p>` : ''}
-    ${config.needsPassword ? `<label for="pw">Password</label>
-      <input type="password" id="pw" autocomplete="current-password" value="${esc(password)}">` : ''}
+    ${config.internet === 'password' ? `<label for="pw">Password, for internet</label>
+      <input type="password" id="pw" autocomplete="current-password" value="${esc(password)}" placeholder="Not needed">` : ''}
     ${config.samples.length ? `<div class="samples"><p class="eyebrow">Samples</p>
       ${config.samples.map(x => `<button class="sample" data-sample="${esc(x.id)}">${esc(x.name)}<span>${esc(x.about)}</span></button>`).join('')}</div>` : ''}
-    <p class="fine">.apk, .apks, .apkm or .xapk, x86_64. ${config.maxMinutes} minutes per session.</p>`;
-  const pick = () => config.needsPassword && !password ? showIdle('Enter the password first.') : file.click();
+    <p class="fine">.apk, .apks, .apkm or .xapk, x86_64. ${config.maxMinutes} minutes per session${
+      config.internet === 'always' ? '' : `, ${config.ipMinutes} a day`}.
+      ${config.internet === 'password' ? 'The app gets no internet without the password.'
+        : config.internet === 'never' ? 'The app gets no internet.' : ''}</p>`;
+  const pick = () => file.click();
   panel.querySelectorAll('[data-sample]').forEach(b => {
     b.onclick = () => runSample(config.samples.find(x => x.id === b.dataset.sample));
   });
@@ -216,7 +219,7 @@ function showIdle(error) {
   if (pw) {
     pw.oninput = () => { password = pw.value; };
     pw.onkeydown = e => { if (e.key === 'Enter') pick(); };
-    if (!password || /password/i.test(error || '')) { pw.focus(); }
+    if (/password/i.test(error || '')) { pw.focus(); }
   }
   refreshConfig();
   const drop = $('drop');
@@ -241,12 +244,11 @@ const upload = f => begin(f.name, f.size, 'upload', { body: f,
 const runSample = x => begin(x.name, x.size, 'sample', { headers: { 'X-Sample': x.id } });
 
 async function begin(name, size, kind, init) {
-  if (config.needsPassword && !password) return showIdle('Enter the password first.');
   setState('starting');
   screen.innerHTML = `<ol class="log"><li class="cursor"><span class="t">+0.0s</span><span class="n">${kind}</span><span>${esc(name)} · ${(size / 1e6).toFixed(1)} MB</span></li></ol>`;
   caption.textContent = kind === 'upload' ? 'sending the APK' : 'asking for a phone';
   panel.innerHTML = `<p class="eyebrow">${kind === 'upload' ? 'Uploading' : 'Sample'}</p><h1>${esc(name)}</h1>`;
-  init.headers['X-Password'] = encodeURIComponent(password);
+  if (password) init.headers['X-Password'] = encodeURIComponent(password);
   let res, body;
   try {
     res = await fetch('/api/sessions', { method: 'POST', ...init });
@@ -304,7 +306,7 @@ function render(s) {
     }
     caption.textContent = '';
     panel.innerHTML = `<p class="eyebrow">Running</p><h1>${name}</h1>
-      <p>Started in ${s.readyAt.toFixed(1)} s.</p>
+      <p>Started in ${s.readyAt.toFixed(1)} s.${s.online ? '' : ' No internet on this one.'}</p>
       <button id="end">End session</button>
       <p class="fine">${s.agent ? `An agent is driving it. Ends after ${config.maxMinutes} minutes, or when the agent stops it.`
                                    : `Ends after ${config.maxMinutes} minutes or when you close the tab.`}</p>`;

@@ -515,6 +515,13 @@ no frame (`gpu` latches) for 0.4 s, at most 3 s: a tap 0.6–1.1 s all told,
 tap + type + Enter in one call 1.3 s. A screen that keeps animating reports
 that it was still moving.
 
+**On staging** (a Railway sandbox per phone, driven from this machine
+through the London edge): the first look answered 10–13 s after the upload,
+the sandbox's boot included; after that a look took ~0.4 s and an action
+0.9–1.2 s. The same task passed both tests. A phone counts as ready once
+its app answers, which can be before it has drawn anything, so a first look
+that finds an empty screen waits up to 5 s for it to fill.
+
 **Seen on the way.** Right after an install the socket answers before the
 app's main thread can, and `dump-views` says `no main looper (not an app
 process)` for a moment; `/views` retries. Every request on the socket puts

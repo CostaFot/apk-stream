@@ -11,12 +11,8 @@ RAILWAY_PROJECT (or Railway's own RAILWAY_PROJECT_ID), RAILWAY_ENVIRONMENT
 about for this long is stopped), MAX_MINUTES (10 per phone), MAX_PHONES (5 at
 once), DAILY_PHONE_HOURS (4: phone time shared by everyone per UTC day; 0 for
 no budget), IP_PHONES (1) and IP_MINUTES (30 a day): what one address may run
-without the password, USAGE_FILE, FRONTDOOR_PASSWORD, SWEEP_ON_START,
-SPARE_PHONES (0: Railway sandboxes kept booted ahead, so a phone starts in
-~2.5 s instead of ~4-8; ~$1 a day each, none while the day's budget is spent)
-and SPARE_MINUTES (30: each is replaced after this long, so a refreshed
-checkpoint reaches it), and for agents AGENT_KEYS and AGENT_IDLE_SECONDS
-(agent.py).
+without the password, USAGE_FILE, FRONTDOOR_PASSWORD, SWEEP_ON_START, and for
+agents AGENT_KEYS and AGENT_IDLE_SECONDS (agent.py).
 
 The budget is what keeps the Railway bill bounded: Railway's spend limits are
 per workspace, and its hard limit takes every project offline. Phone time
@@ -107,9 +103,7 @@ if os.environ.get("BACKEND", "podman") == "railway":
     BACKEND = backends.Railway(
         os.environ.get("RAILWAY_PROJECT") or os.environ["RAILWAY_PROJECT_ID"],
         os.environ.get("RAILWAY_ENVIRONMENT_ID") or os.environ.get("RAILWAY_ENVIRONMENT", "production"),
-        os.environ.get("CHECKPOINT", "apk-stream-session"),
-        spares=int(os.environ.get("SPARE_PHONES", "0")),
-        spare_minutes=int(os.environ.get("SPARE_MINUTES", "30")))
+        os.environ.get("CHECKPOINT", "apk-stream-session"))
 else:
     BACKEND = backends.Podman()
 
@@ -797,9 +791,6 @@ def main():
     threading.Thread(target=reaper, daemon=True).start()
     if os.environ.get("SWEEP_ON_START") == "1" and BACKEND.name == "railway":
         sweep()                              # before serving, so it can't catch a new phone
-    if BACKEND.name == "railway":
-        BACKEND.keep_spares = lambda: not over_budget()
-        BACKEND.keep_warm()                  # after the sweep, which would take them
     print(f"phones' internet: {INTERNET}", flush=True)
     server = ThreadingHTTPServer((HOST, PORT), Handler)
     signal.signal(signal.SIGTERM, _interrupt)
@@ -811,8 +802,6 @@ def main():
     finally:
         print("stopping every phone…", flush=True)
         end_all()
-        if BACKEND.name == "railway":
-            BACKEND.close()
 
 
 agent.door = sys.modules[__name__]

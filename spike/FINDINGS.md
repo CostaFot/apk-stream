@@ -835,6 +835,12 @@ session image, 8 minutes allowed:
 | The first run's prompt (COS-427), three agents | 1 to 3 min | not counted | $0.11 to $0.33 | Throw's crash, called deliberate; real oddities under "not bugs" |
 | A clock on every tool answer, "use all of it" | 2 min 36 s | 46 | $0.31 | Throw and Freeze with their traces, three oddities as bugs |
 | The same, and "don't report before 7:00" | 7 min 17 s | 172 | $1.19 | The same two, three other oddities |
+| That prompt on a GitHub runner | 7 min 11 s | 168 | $1.07 | The same two, three oddities |
+
+**On a GitHub runner** (`qa-charter.yml`, run 50660563920): 9 min 8 s for
+the whole job, 85 s of it the image build and 7 min 15 s the agent's step,
+Claude Code's install included. 192 tokens in, 16,808 out, 5.05 M read from
+the cache and 98 K written to it. The report is the run's artifact.
 
 **An agent has no clock.** Told it has 8 minutes, it stops when it feels
 done. So `mcp/phone_mcp.py` ends every answer with the time used

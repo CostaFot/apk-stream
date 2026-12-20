@@ -1,7 +1,7 @@
 # apk-stream
 
-<!-- shot: real capture of the staging front door in headless Chrome over CDP (pointer and touch ring drawn in, headless has none): Not a Phone from the sample button, then its Touch test. 1280x860 cropped, the boot at 3x and the painting at 2x, 15 fps -->
-<img src="assets/screenshots/hero.gif" width="700" alt="Started in 12.5 s. No internet on this one.">
+<!-- shot: real capture of the staging front door in headless Chrome over CDP (pointer and touch ring drawn in, headless has none): Not a Phone from the sample button, then its Touch test. 1280x860 cropped, the boot in real time and the painting at 2x, 15 fps -->
+<img src="assets/screenshots/hero.gif" width="700" alt="Started in 5.2 s. No internet on this one.">
 
 An Android device on the browser. Kind of.
 

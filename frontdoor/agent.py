@@ -24,12 +24,14 @@ standard library: POST /mcp with JSON-RPC 2.0.
 """
 
 import base64
+import contextlib
 import hmac
 import json
 import os
 import re
 import secrets
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -42,9 +44,12 @@ IDLE = int(os.environ.get("AGENT_IDLE_SECONDS", "300"))
 UPLOAD_MINUTES = 15
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 UPLOADS: dict[str, dict] = {}   # one-time upload token -> {"id", "owner", "until"}
+LOCKS: dict[str, threading.Lock] = {}   # phone ID -> one call at a time
 
 ABOUT = ("Android phones in the cloud: start one for an APK, read its screen as text, tap, type "
-         "and swipe, and share a link where a person can watch. Start with start_phone, then look.")
+         "and swipe, and share a link where a person can watch. Start with start_phone, then look. "
+         "Calls on one phone run one at a time, in the order they arrive, so don't send them in "
+         "parallel: to do several things in a row, use steps.")
 
 PHONE = {"type": "string", "description": "The phone's ID, from start_phone."}
 TARGET = ("What to touch: a label as look shows it (exact, or a unique part of it, any case), "
@@ -201,8 +206,12 @@ def call(name, args, ctx):
             "logcat": logcat, "stop_phone": stop_phone}.get(name)
     if not tool:
         return text(f"There's no tool called {name}.", error=True)
+    # Agents send calls in parallel (Back and a tap on the screen it leads
+    # to); on one phone they would land in any order.
+    phone = str(args.get("phone") or "")
     try:
-        return tool(args, ctx)
+        with LOCKS.setdefault(phone, threading.Lock()) if phone else contextlib.nullcontext():
+            return tool(args, ctx)
     except Refused as e:
         return text(str(e), error=True)
     except (urllib.error.URLError, OSError, ValueError) as e:

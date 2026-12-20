@@ -800,7 +800,9 @@ def act(actions: list) -> dict:
     the screen to settle and say what's on it. An action: {"t": "tap", "x",
     "y"}, {"t": "swipe", "x1", "y1", "x2", "y2", "ms"}, {"t": "text", "s"},
     {"t": "key", "k"} (BACK, ENTER, DEL, ...), {"t": "wait", "ms"},
-    {"t": "resize", "w", "h"} (in dp, as the player's)."""
+    {"t": "resize", "w", "h"} (in dp, as the player's), {"t": "rotate"} (to
+    landscape, or back) and {"t": "night", "on"} (dark mode), as the
+    player's buttons."""
     for i, a in enumerate(actions):
         t = a.get("t")
         if t == "resize":
@@ -813,6 +815,23 @@ def act(actions: list) -> dict:
                 if (d.get("width"), d.get("height")) == want:
                     break
                 time.sleep(0.1)
+        elif t == "rotate":
+            # Off when the player's Rotate is: an app that asked for an
+            # orientation holds it, and a rotate while the app restarts fails
+            # without saying so (Window).
+            if window.locked:
+                raise ValueError("the app asked for this orientation itself and holds it")
+            if not window.up:
+                raise ValueError("the app is restarting: try again in a moment")
+            was = json.loads(ctl.cmd("display"))["rotation"]
+            ctl.cmd("rotate 0" if was in (90, 270) else "rotate 90")
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                if json.loads(ctl.cmd("display")).get("rotation") != was:
+                    break
+                time.sleep(0.1)
+        elif t == "night":
+            ctl.cmd("night yes" if a.get("on") else "night no")
         elif t == "tap":
             ctl.cmd(f"input tap {int(a['x'])} {int(a['y'])}")
         elif t == "swipe":

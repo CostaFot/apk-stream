@@ -54,12 +54,21 @@ session ends.
     ID, for testing the split install. A split sample runs from the
     checkpoint, where `refresh.sh` puts it.
   - `backends.py`: the one `start()`, for podman here or a Railway sandbox.
-  - `agent.py`: the MCP endpoint at `/mcp` for other people's agents: start a
-    phone, read the screen as text, tap, type, swipe, batched steps, screen
-    size, screenshot, logcat.
+  - `agent.py`: the MCP endpoint at `/mcp` for other people's agents:
+    start_phone and stop_phone, which phone a call means, keys, limits and
+    the heartbeat. The tools that work on a phone are `phonetools.py`'s.
+  - `phonetools.py`: an agent's tools for one phone, needing only its URL and
+    token: read the screen as text, tap, type, swipe, back, batched steps,
+    screen size, rotate, dark mode, screenshot, logcat. Their names and
+    arguments (`TOOLS`) are a contract: add, don't rename. It lives here
+    because the front door's image is built from this folder alone.
   - `index.html`: the page. Umami website `apk-stream`, counting only the
     custom domain; `umamiPage` folds every `/s/<id>` into `/s/`.
   - `og.png`: the share image, taken from a staging sandbox.
+- `mcp/`: `phone_mcp.py`, an MCP server over stdio for one phone that is
+  already running, with no front door (`PHONE_URL`, `PHONE_TOKEN`): the same
+  tools, for an agent on a CI runner or this machine. `phonetools.py` there
+  is a link to the front door's.
 - `sample/`: Not a Phone, our sample app (Compose, release build). Sixteen
   hardware tests that show what the stream does and say what it can't (sound,
   two fingers, a camera); a test that can tell marks itself. The seventeenth,

@@ -39,7 +39,8 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
   split set, for testing the split install), all in `frontdoor/samples/`; a
   split set runs from the checkpoint, where `refresh.sh` puts it);
   `backends.py` holds the one `start()` call, for podman here or a Railway
-  sandbox per player; `index.html` is the page. `agent.py` is the MCP
+  sandbox per player; `index.html` is the page; `og.png` its share image (Not a Phone's
+  screen from a staging sandbox, not this machine, which would show its CPU). `agent.py` is the MCP
   endpoint at `/mcp` for other people's agents (COS-412): start a phone,
   read its screen as text (server.py's `/views`, from apksim's
   `dump-views`), tap, type, swipe, batched steps, screenshot, logcat. Keys

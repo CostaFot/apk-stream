@@ -24,6 +24,9 @@ import urllib.request
 READY_TIMEOUT = 120
 
 
+NO_DEVICE = "Couldn't get a device. Try again in a minute."
+
+
 class StartFailed(Exception):
     pass
 
@@ -67,8 +70,8 @@ def _wait_ready(url, token, deadline, log_tail):
 def _why_not_ready(log):
     exits = re.findall(r"app exited with (\d+)", log)
     if exits:
-        return f"The app kept exiting (code {exits[-1]}) before it showed a frame."
-    return "The app did not show a frame within two minutes."
+        return f"The app kept crashing before it showed anything (exit code {exits[-1]})."
+    return "The app showed nothing for two minutes, so I gave up on it."
 
 
 class Podman:
@@ -129,12 +132,14 @@ class Railway:
         try:
             r = subprocess.run(cmd, stdin=stdin, capture_output=True, timeout=timeout)
         except subprocess.TimeoutExpired:
-            raise StartFailed(f"railway {' '.join(args[:2])} took longer than {timeout} s.")
+            print(f"railway {' '.join(args[:2])} took longer than {timeout} s", flush=True)
+            raise StartFailed(NO_DEVICE)
         out = r.stdout.decode(errors="replace")
         err = "\n".join(l for l in r.stderr.decode(errors="replace").splitlines()
                         if not l.startswith("Warning: Railway"))
         if check and r.returncode != 0:
-            raise StartFailed(f"railway {' '.join(args[:2])} failed: {(err or out).strip()[-300:]}")
+            print(f"railway {' '.join(args[:2])} failed: {(err or out).strip()[-300:]}", flush=True)
+            raise StartFailed(NO_DEVICE)
         return r.returncode, out
 
     def _exec(self, sid, command, **kw):
@@ -171,7 +176,7 @@ class Railway:
             except json.JSONDecodeError:
                 pass
             time.sleep(1)
-        raise StartFailed("The sandbox never got its public address.")
+        raise StartFailed("The device never came online. Try again in a minute.")
 
     def start(self, path, token, step, started, preinstalled=None, online=False):
         """preinstalled: a split set already in the checkpoint, at
@@ -189,7 +194,7 @@ class Railway:
             deadline = time.time() + 90
             while self._exec(sid, "true", check=False, timeout=30)[0] != 0:
                 if time.time() > deadline:
-                    raise StartFailed("The sandbox did not start within 90 seconds.")
+                    raise StartFailed("The device took too long to start. Try again in a minute.")
                 time.sleep(0.5)
             # The checkpoint's disk comes up cold, and a cold apksim pack makes
             # the app start in ~7 s instead of ~2 s. Read it in while the APK

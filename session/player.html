@@ -44,7 +44,7 @@
       <canvas id="pad" tabindex="0" aria-label="Which way is down: drag, or use the arrow keys"></canvas>
       <div>
         <h2>Tilt</h2>
-        <p>Drag the ball to the side that’s down. At the bottom edge the phone is held upright; in the middle it lies flat.</p>
+        <p>Drag the ball to whichever side is down. At the bottom edge the phone stands upright, in the middle it lies flat.</p>
         <div class="chips"><button data-tilt="0,1">Upright</button><button data-tilt="0,0">Flat</button></div>
       </div>
     </div>
@@ -64,8 +64,8 @@
   <button id="rotate" title="Turn the phone">Rotate</button>
   <button id="night" aria-pressed="false" title="Dark mode">Dark mode</button>
   <button id="tilt" aria-expanded="false" aria-controls="tiltSheet" title="Tip the phone">Tilt</button>
-  <button id="place" aria-expanded="false" aria-controls="placeSheet" title="Where the phone is">Location</button>
-  <a id="shot" class="button" download title="Save a picture of the screen">Screenshot</a>
+  <button id="place" aria-expanded="false" aria-controls="placeSheet" title="Move the phone">Location</button>
+  <a id="shot" class="button" download title="Save what’s on the screen">Screenshot</a>
   <button id="measure" hidden>Measure latency</button>
 </div>
 <div class="meta"><span id="stats">connecting…</span> <span id="out"></span></div>
@@ -126,7 +126,7 @@ ws.onmessage = ev => {
     const msg = JSON.parse(ev.data);
     if (msg.t === 'hello' || msg.t === 'size') setSize(msg.w, msg.h);
     if (msg.t === 'size') { rotateBtn.disabled = msg.locked;
-                            rotateBtn.title = msg.locked ? 'This app holds its orientation' : 'Turn the phone'; }
+                            rotateBtn.title = msg.locked ? 'This app won’t turn' : 'Turn the phone'; }
     if (msg.t === 'night') { night = msg.on; nightBtn.setAttribute('aria-pressed', night); }
     if (msg.t === 'tilt') { tilt = { x: msg.x, y: msg.y }; drawPad(); }
     if (msg.t === 'location') showPlace(msg.lat, msg.lon);

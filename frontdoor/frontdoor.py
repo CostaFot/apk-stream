@@ -89,7 +89,7 @@ FAILS: dict[str, list[float]] = {}     # wrong passwords per address, last 10 mi
 SAMPLES: dict[str, dict] = {
     "notaphone": {
         "name": "Not a Phone", "file": "notaphone.apk",
-        "about": "A hardware test for a phone that isn’t there.",
+        "about": "Just a simple test app to play around. Have fun.",
         "package": "dev.apkstream.notaphone", "version": "1.0",
     },
     "notaphone-split": {
@@ -134,10 +134,10 @@ def native_abis(path):
                 if n.startswith("lib/") and n.endswith(".so") and n.count("/") >= 2}
 
 
-def x86_64_or_refuse(abis, filename, hint="add x86_64 to abiFilters or upload a universal build."):
+def x86_64_or_refuse(abis, filename, hint="add x86_64 to abiFilters, or upload a universal APK."):
     if abis and "x86_64" not in abis:
-        raise Rejected(f"{filename} only has native code for {', '.join(sorted(abis))}. "
-                       f"Phones here run x86_64, so the app needs x86_64 libraries: {hint}")
+        raise Rejected(f"{filename} only has native code for {', '.join(sorted(abis))}, "
+                       f"and devices here are x86_64. It needs an x86_64 build: {hint}")
 
 
 def analyze(path):
@@ -161,7 +161,7 @@ def check_upload(path, filename):
     try:
         names = zipfile.ZipFile(path).namelist()
     except zipfile.BadZipFile:
-        raise Rejected(f"{filename} isn't an APK: it isn't a zip archive.")
+        raise Rejected(f"{filename} isn't an APK.")
     if "AndroidManifest.xml" in names:
         abis = native_abis(path)
         x86_64_or_refuse(abis, filename)
@@ -169,8 +169,8 @@ def check_upload(path, filename):
         return path, {"file": filename, "size": os.path.getsize(path), "abis": sorted(abis),
                       "package": package, "version": version}
     if "BundleConfig.pb" in names:
-        raise Rejected(f"{filename} is an app bundle (.aab), which only the Play Store installs. "
-                       "Upload a universal APK, or the split APKs bundletool makes from it (.apks).")
+        raise Rejected(f"{filename} is an app bundle (.aab), which only the Play Store can install. "
+                       "Upload an APK, or the .apks bundletool makes from it.")
     if "universal.apk" in names:             # bundletool build-apks --mode=universal
         with zipfile.ZipFile(path) as z, open(path + ".apk", "wb") as out:
             shutil.copyfileobj(z.open("universal.apk"), out)
@@ -178,8 +178,7 @@ def check_upload(path, filename):
         return check_upload(path, filename)
     if any(n.endswith(".apk") for n in names):
         return unpack_set(path, filename)
-    raise Rejected(f"{filename} isn't an APK: there's no AndroidManifest.xml at its root, "
-                   "and no APKs inside it.")
+    raise Rejected(f"{filename} isn't an APK, and there are no APKs inside it.")
 
 
 # Config splits, as Android names them (split_config.x86_64.apk in an .apkm,
@@ -276,7 +275,7 @@ def pick_parts(names, base_hint=None, suffix=""):
         else:
             main.append(n)
     if not main:
-        raise Rejected("there's no base APK among the APKs inside it.")
+        raise Rejected("there's no base APK in it.")
     named = [n for n in main if os.path.basename(n) in
              ("base.apk", "base-master.apk", f"base-master{suffix}.apk", base_hint)]
     base = named[0] if named else max(main, key=lambda n: names[n])
@@ -310,7 +309,7 @@ def unpack_set(path, filename):
         except Rejected as e:
             raise Rejected(f"{filename} isn't a split APK set: {e}")
         x86_64_or_refuse({a.replace("_v", "-v") for a in offered}, filename,
-                         "this set has no x86_64 split. Look for one that does, or a universal APK.")
+                         "this set has no x86_64 split. Find one that does, or a universal APK.")
         if sum(sizes[n] for n in [base, *others]) > 2 * MAX_UPLOAD:
             raise Rejected(f"{filename} unpacks to more than {2 * MAX_UPLOAD / 1e6:.0f} MB.")
         folder = tempfile.mkdtemp(prefix="frontdoor-set-")
@@ -392,8 +391,11 @@ class Session:
             with self.lock:
                 if self.state != "ended":
                     self.state, self.stopped_at = "failed", time.time()
-                    self.error = (str(e) if isinstance(e, backends.StartFailed)
-                                  else f"{type(e).__name__}: {e}")
+                    if isinstance(e, backends.StartFailed):
+                        self.error = str(e)
+                    else:
+                        print(f"phone {self.id}: {type(e).__name__}: {e}", flush=True)
+                        self.error = "Something broke on my end. Try again in a minute."
                     self.step("failed", self.error)
             self._cleanup()
             return
@@ -510,11 +512,10 @@ def ip_refusal(ip):
     running = sum(s.ip == ip and not s.online and s.state in ("starting", "ready")
                   for s in list(SESSIONS.values()))
     if IP_PHONES and running >= IP_PHONES:
-        return 429, ("You have a phone running already. End it first." if IP_PHONES == 1 else
-                     f"You have {running} phones running, the most at once. End one first.")
+        return 429, ("You have a device running already. End it first." if IP_PHONES == 1 else
+                     f"You have {running} devices running, the most at once. End one first.")
     if IP_LIMIT and used_today(ip=ip) >= IP_LIMIT:
-        return 429, (f"That’s your {IP_LIMIT / 60:g} minutes of phone time for today. "
-                     "It starts again at midnight UTC.")
+        return 429, f"That’s your {IP_LIMIT / 60:g} minutes for today. Come back tomorrow."
     return None
 
 
@@ -525,11 +526,9 @@ def over_budget():
 def capacity_refusal():
     """None if another phone may start, else (code, message)."""
     if over_budget():
-        return 429, (f"Today’s phone time is used up ({BUDGET / 3600:g} hours, shared by "
-                     "everyone). It starts again at midnight UTC.")
+        return 429, "That’s everyone’s time for today. Come back tomorrow."
     if sum(s.state in ("starting", "ready") for s in SESSIONS.values()) >= MAX_PHONES:
-        return 429, (f"{MAX_PHONES} phones are already running, the most at once. "
-                     "End one, or wait for it to shut down.")
+        return 429, f"All {MAX_PHONES} devices are busy. Try again in a few minutes."
     return None
 
 
@@ -560,12 +559,12 @@ def reaper():
         for s in list(SESSIONS.values()):
             if s.state in ("starting", "ready"):
                 if now - s.seen > s.idle:
-                    s.end("this tab stopped checking in" if s.owner is None
+                    s.end("nobody was watching it" if s.owner is None
                           else "the agent stopped calling")
                 elif now - s.created > MAX_AGE:
-                    s.end(f"it reached the {MAX_AGE // 60}-minute limit")
+                    s.end(f"its {MAX_AGE // 60} minutes were up")
                 elif spent:
-                    s.end("today’s phone time ran out")
+                    s.end("everyone’s time for today ran out")
                 elif s.ip in out and not s.online:
                     s.end(f"your {IP_LIMIT / 60:g} minutes for today ran out")
         save_usage(now)
@@ -598,17 +597,30 @@ class Handler(BaseHTTPRequestHandler):
     def _session(self, sid):
         s = SESSIONS.get(sid)
         if not s:
-            self._json(404, {"error": "No such session. It may have ended when the server restarted."})
+            self._json(404, {"error": "That session is gone. It probably ended when the server restarted."})
         return s
 
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/" or re.fullmatch(r"/s/[\w-]+", path):
-            body = (HERE / "index.html").read_bytes()
+            # Share previews want absolute URLs. Host comes from the visitor,
+            # so only a plain one goes into the page.
+            origin = agent.base_url(self)
+            if not re.fullmatch(r"https?://[\w.:\[\]-]+", origin):
+                origin = ""
+            body = (HERE / "index.html").read_bytes().replace(b"__ORIGIN__", origin.encode())
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))
             self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(body)
+        elif path == "/og.png":
+            body = (HERE / "og.png").read_bytes()
+            self.send_response(200)
+            self.send_header("Content-Type", "image/png")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Cache-Control", "public, max-age=86400")
             self.end_headers()
             self.wfile.write(body)
         elif path == "/api/config":
@@ -617,6 +629,7 @@ class Handler(BaseHTTPRequestHandler):
                              "usedHours": round(used_today() / 3600, 4),
                              "running": sum(s.state in ("starting", "ready") for s in SESSIONS.values()),
                              "internet": INTERNET, "ipMinutes": IP_LIMIT / 60, "ipPhones": IP_PHONES,
+                             "commit": os.environ.get("RAILWAY_GIT_COMMIT_SHA", ""),
                              "samples": [{"id": k, "name": v["name"], "about": v["about"],
                                           "size": v["size"]}
                                          for k, v in SAMPLES.items() if not v.get("hidden")]})
@@ -701,7 +714,7 @@ class Handler(BaseHTTPRequestHandler):
             return None, True
         fails.append(now)
         time.sleep(1)
-        return (401, "Wrong password. Leave it empty for a phone without internet."), False
+        return (401, "Wrong password. Leave it empty for a device without internet."), False
 
     def _upload(self):
         """A phone for the uploaded APK or split set, or with X-Sample and no
@@ -724,7 +737,7 @@ class Handler(BaseHTTPRequestHandler):
         if not size:
             return self._json(400, {"error": "The upload was empty."})
         if size > MAX_UPLOAD:
-            return self._json(413, {"error": f"{filename} is {size / 1e6:.0f} MB; the limit is "
+            return self._json(413, {"error": f"{filename} is {size / 1e6:.0f} MB. The limit is "
                                              f"{MAX_UPLOAD / 1e6:.0f} MB."})
         fd, apk = tempfile.mkstemp(prefix="frontdoor-", suffix=".apk")
         with os.fdopen(fd, "wb") as f:

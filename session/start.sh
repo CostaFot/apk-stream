@@ -42,8 +42,9 @@ as_app() {
     env -u STREAM_TOKEN HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"
 }
 # Every call to the Android CLI goes through cli. --no-metrics, because without
-# it the CLI sends usage metrics to Google, opted out or not, and no variable
-# turns that off. And the CLI looks for a newer version of itself once a day:
+# it the CLI sends usage metrics to Google, opted out or not; ~/.androidrc has
+# it too (the Dockerfile, limits.sh), this is in case that's missing. And the
+# CLI looks for a newer version of itself once a day:
 # the image or checkpoint keeps the time of its last look, so a day after it
 # was made every phone would look again as it starts (a request to Google,
 # ~0.8 s, maybe a version we haven't tried). Writing now's time there skips

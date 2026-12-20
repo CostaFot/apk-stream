@@ -40,6 +40,10 @@ prepare() {
   fi
   # The launcher sits in /root/.local/bin, which the app's user can't reach.
   install -m 755 /root/.local/bin/android /usr/local/bin/android
+  # Flags in ~/.androidrc go on every call to the CLI: no usage metrics to
+  # Google, also from a call typed by hand in the sandbox.
+  printf -- '--no-metrics\n' > /root/.androidrc
+  install -m 644 -o "$APP_USER" -g "$APP_USER" /root/.androidrc "$home/.androidrc"
 }
 
 caps() {

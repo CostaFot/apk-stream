@@ -15,8 +15,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && rm -rf /var/lib/apt/lists/*
 
 # Google's own installer puts the launcher in ~/.local/bin; the first runs
-# fetch the CLI itself and the apksim pack, so do both at build time.
-RUN curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash
+# fetch the CLI itself and the apksim pack, so do both at build time. Flags in
+# ~/.androidrc go on every call, the installer's own included: no usage metrics.
+RUN printf -- '--no-metrics\n' > /root/.androidrc && curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh | bash
 ENV PATH=/root/.local/bin:$PATH \
     ANDROID_CLI_APKSIM=1 \
     LIBGL_ALWAYS_SOFTWARE=1 \

@@ -77,9 +77,10 @@ Every screen above is an F-Droid app on its first launch here.
 claude mcp add --transport http apk-stream https://apk-stream.costafotiadis.com/mcp
 ```
 
-Your agent can start a device, read the screen as text, tap, type, swipe, take
-screenshots and read logcat. Every device it starts has a watch link: the same page
-you get, so you can watch it work and take over. Without a key, its devices are offline.
+Your agent can start a device, read the screen as text, tap, type, swipe, make
+it a tablet or a foldable, take screenshots and read logcat. Every device it
+starts has a watch link: the same page you get, so you can watch it work and
+take over. Without a key, its devices are offline.
 
 ## How it works
 

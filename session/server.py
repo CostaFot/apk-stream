@@ -28,8 +28,8 @@ a download.
 
 For agents (the front door's MCP endpoint drives these): GET /views is what's
 on the screen as a short list (views()), POST /act does a list of taps,
-swipes, keys and text and answers with the screen once it settles (act()),
-GET /logcat?n= is the end of the app's log.
+swipes, keys, text and screen sizes and answers with the screen once it
+settles (act()), GET /logcat?n= is the end of the app's log.
 
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
 SCREEN_SIDE (the X screen's side, which no window may pass), APP_EVENTS
@@ -290,6 +290,17 @@ def screen_size(w_dp, h_dp):
     return round(w * s / 2) * 2, round(h * s / 2) * 2
 
 
+def resize(w_dp, h_dp):
+    """A screen of w_dp x h_dp, as the device is held now (screen_size()
+    brings it in range); its size in pixels."""
+    w, h = screen_size(w_dp, h_dp)
+    if window.up:
+        ctl.cmd(f"resize {w} {h}")
+    else:  # starting again: it starts at this size (Window.follow says so)
+        save_profile(w, h)
+    return w, h
+
+
 G = 9.80665
 
 
@@ -481,11 +492,7 @@ def handle_input(msg: dict, ws: WebSocket):
         if window.up:  # the app may have gone while that waited for the socket
             ctl.cmd("rotate 0" if turned else "rotate 90")
     elif t == "resize":
-        w, h = screen_size(msg["w"], msg["h"])
-        if window.up:
-            ctl.cmd(f"resize {w} {h}")
-        else:  # starting again: it starts at this size (Window.follow says so)
-            save_profile(w, h)
+        resize(msg["w"], msg["h"])
     elif t == "restart" and window.up:
         ctl.cmd("quit")
     elif t == "night":
@@ -593,8 +600,8 @@ def views():
         # where the window is on the display.
         local = root["bounds"][:2] == [0, 0] and frame[:2] != [0, 0]
         walk(root, frame[0] if local else 0, frame[1] if local else 0)
-    return {"app": window.title, "width": dw, "height": dh, "rotation": d["display"].get("rotation", 0),
-            "canvas": canvas, "items": items}
+    return {"app": window.title, "width": dw, "height": dh, "dpi": DPI,
+            "rotation": d["display"].get("rotation", 0), "canvas": canvas, "items": items}
 
 
 def latches():
@@ -622,10 +629,21 @@ def act(actions: list) -> dict:
     """Do an agent's actions in order, each given time to land, then wait for
     the screen to settle and say what's on it. An action: {"t": "tap", "x",
     "y"}, {"t": "swipe", "x1", "y1", "x2", "y2", "ms"}, {"t": "text", "s"},
-    {"t": "key", "k"} (BACK, ENTER, DEL, ...), {"t": "wait", "ms"}."""
+    {"t": "key", "k"} (BACK, ENTER, DEL, ...), {"t": "wait", "ms"},
+    {"t": "resize", "w", "h"} (in dp, as the player's)."""
     for i, a in enumerate(actions):
         t = a.get("t")
-        if t == "tap":
+        if t == "resize":
+            # The display changes a moment after the socket answers, and the
+            # app relaunches on it: wait for the first, settle() the second.
+            want = resize(a["w"], a["h"])
+            until = time.monotonic() + 5
+            while time.monotonic() < until:
+                d = json.loads(ctl.cmd("display"))
+                if (d.get("width"), d.get("height")) == want:
+                    break
+                time.sleep(0.1)
+        elif t == "tap":
             ctl.cmd(f"input tap {int(a['x'])} {int(a['y'])}")
         elif t == "swipe":
             ctl.cmd(f"input swipe {int(a['x1'])} {int(a['y1'])} {int(a['x2'])} {int(a['y2'])} "

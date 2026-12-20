@@ -4,9 +4,9 @@ An agent (Claude Code, say) adds the endpoint once:
     claude mcp add --transport http apk-stream https://<front door>/mcp \
         --header "Authorization: Bearer <key>"
 and gets tools to start a phone, read its screen as a short list, tap, type,
-swipe, go back, take a screenshot, read the log and stop it. A remote server
-can't read the agent's disk, so start_phone hands out a one-time upload URL
-for `curl -T`. Every phone has a watch link, the same page a person gets, where
+swipe, go back, change the screen's size, take a screenshot, read the log and
+stop it. A remote server can't read the agent's disk, so start_phone hands out
+a one-time upload URL for `curl -T`. Every phone has a watch link, the same page a person gets, where
 anyone with the link can watch the agent and take over.
 
 The screen comes from the phone's server.py (/views, /act): one line per thing
@@ -52,12 +52,16 @@ CALLS: dict[str, int] = {}               # phone ID -> calls running or waiting
 COUNTING = threading.Lock()
 
 ABOUT = ("Android phones in the cloud: start one for an APK, read its screen as text, tap, type "
-         "and swipe, and share a link where a person can watch. Start with start_phone, then look. "
+         "and swipe, make it a tablet or a foldable, and share a link where a person can watch. "
+         "Start with start_phone, then look. "
          "Calls on one phone run one at a time, in the order they arrive, so don't send them in "
          "parallel: to do several things in a row, use steps. Without a key, a phone's app has no "
          "internet.")
 
 PHONE = {"type": "string", "description": "The phone's ID, from start_phone."}
+# The player's Size presets (session/player.html), as the device is held
+DEVICES = {"phone": (411, 914), "small phone": (360, 640), "foldable": (841, 701),
+           "tablet": (1280, 800)}
 TARGET = ("What to touch: a label as look shows it (exact, or a unique part of it, any case), "
           "or \"x,y\" in display pixels.")
 STEP = {
@@ -120,9 +124,25 @@ TOOLS = [
      "inputSchema": {"type": "object", "properties": {
          "phone": PHONE, "steps": {"type": "array", "items": STEP, "maxItems": 50}},
          "required": ["phone", "steps"]}},
+    {"name": "resize",
+     "description": "Change the screen's size, for the layouts of other devices: a device, or "
+                    "any width and height in dp (240 to 1280 a side, no more area than the "
+                    "tablet). The density stays the same, so it's a bigger or smaller screen, not "
+                    "a different phone. The app goes through a configuration change, as on a "
+                    "foldable, and the size stays until the next resize. Answers with the whole "
+                    "new screen.",
+     "inputSchema": {"type": "object", "properties": {
+         "phone": PHONE,
+         "device": {"type": "string", "enum": list(DEVICES),
+                    "description": ", ".join(f"{k}: {w}x{h} dp" for k, (w, h) in DEVICES.items())
+                                   + ". The phone starts as phone."},
+         "width": {"type": "number", "description": "In dp, instead of device."},
+         "height": {"type": "number", "description": "In dp, instead of device."}},
+         "required": ["phone"]}},
     {"name": "screenshot",
-     "description": "A picture of the screen (540x1200 in portrait). Costs far more context than "
-                    "look; use it for screens look can't read, or to check how something looks.",
+     "description": "A picture of the screen, at its size in pixels (look's first line says it). "
+                    "Costs far more context than look, more the bigger the screen; use it for "
+                    "screens look can't read, or to check how something looks.",
      "inputSchema": {"type": "object", "properties": {"phone": PHONE}, "required": ["phone"]}},
     {"name": "logcat",
      "description": "The end of the app's log, for crashes and errors.",
@@ -216,8 +236,8 @@ def answer(msg, ctx):
 
 def call(name, args, ctx):
     tool = {"start_phone": start_phone, "look": look, "tap": tap, "type": type_,
-            "swipe": swipe, "back": back, "steps": steps, "screenshot": screenshot,
-            "logcat": logcat, "stop_phone": stop_phone}.get(name)
+            "swipe": swipe, "back": back, "steps": steps, "resize": resize,
+            "screenshot": screenshot, "logcat": logcat, "stop_phone": stop_phone}.get(name)
     if not tool:
         return text(f"There's no tool called {name}.", error=True)
     try:
@@ -566,6 +586,38 @@ def steps(args, ctx):
     if not isinstance(todo, list) or not todo or len(todo) > 50:
         raise Refused("steps: a list of 1 to 50 actions.")
     return run(session(args, ctx, wait=30), todo)
+
+
+def width_class(w):
+    """Android's window size class for a width in dp."""
+    return ("compact" if w < 600 else "medium" if w < 840 else "expanded" if w < 1200
+            else "large" if w < 1600 else "extra-large")
+
+
+def resize(args, ctx):
+    device = args.get("device")
+    if device is not None:
+        if str(device).lower() not in DEVICES:
+            raise Refused(f"There's no device called {device}. Devices: {', '.join(DEVICES)}; "
+                          "or give width and height in dp.")
+        w, h = DEVICES[str(device).lower()]
+    else:
+        try:
+            w, h = float(args["width"]), float(args["height"])
+        except (KeyError, TypeError, ValueError):
+            raise Refused("resize needs a device, or a width and a height in dp.")
+        if not (0 < w < 1e5 and 0 < h < 1e5):
+            raise Refused(f"No screen is {args['width']} x {args['height']} dp.")
+    s = session(args, ctx, wait=30)
+    v = phone_act(s, [{"t": "resize", "w": w, "h": h}])
+    s.seen = time.time()
+    dpi = v.get("dpi") or 160
+    dw, dh = (int(px * 160 / dpi + 1e-6) for px in (v["width"], v["height"]))
+    said = (f"The screen is {dw}x{dh} dp now ({v['width']}x{v['height']} pixels at {dpi} dpi), "
+            f"{width_class(dw)} width.")
+    if abs(dw - w) > 1 or abs(dh - h) > 1:
+        said += f" That's as near as it goes to {w:g}x{h:g}."
+    return text(f"{said}\n{screen(v, s)}")
 
 
 def screenshot(args, ctx):

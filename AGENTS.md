@@ -49,8 +49,8 @@ session ends.
     checkpoint, where `refresh.sh` puts it.
   - `backends.py`: the one `start()`, for podman here or a Railway sandbox.
   - `agent.py`: the MCP endpoint at `/mcp` for other people's agents: start a
-    phone, read the screen as text, tap, type, swipe, batched steps,
-    screenshot, logcat.
+    phone, read the screen as text, tap, type, swipe, batched steps, screen
+    size, screenshot, logcat.
   - `index.html`: the page. Umami website `apk-stream`, counting only the
     custom domain; `umamiPage` folds every `/s/<id>` into `/s/`.
   - `og.png`: the share image, taken from a staging sandbox.

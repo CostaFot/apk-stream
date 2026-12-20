@@ -503,7 +503,7 @@ function faq() {
       ${!offline ? '' : `${c.internet === 'password' ? 'Without the password, an' : 'An'} address gets ${plural(c.ipPhones, 'device')} at a time and ${c.ipMinutes} minutes a day.`}
       ${c.budgetHours ? `Everyone shares ${plural(c.budgetHours, 'hour')} of device time per day. This costs actual money.` : ''}`],
     ['Can my agent use it?',
-     `Yes. Point it at the MCP endpoint, <code>${esc(location.origin)}/mcp</code>. It can start a device, read the screen as text, tap, type, swipe, take screenshots and read logcat.
+     `Yes. Point it at the MCP endpoint, <code>${esc(location.origin)}/mcp</code>. It can start a device, read the screen as text, tap, type, swipe, make it a tablet or a foldable, take screenshots and read logcat.
       ${offline ? 'Without a key, its devices are offline.' : ''}`],
     ['What can’t it do yet?',
      `No sound, no pinch to zoom, and no camera.`],

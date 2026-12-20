@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# A test line for the QA workflow (COS-433). Not to merge.
 # Builds Not a Phone for the front door, as both kinds of sample it offers:
 #
 #   frontdoor/samples/notaphone.apk    the release APK

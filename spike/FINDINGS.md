@@ -926,9 +926,11 @@ opened: three agents, nine bugs after merging (run 50663754785).
 `CostaFot/apk-stream/.github/workflows/qa.yml@main` with an app that isn't
 ours: a build job fetches Privacy Friendly Notes from F-Droid and uploads it
 as an artifact, one charter is ours and one is a file of its own, and there
-is an instructions file. With a stub agent (the scratch repo has no model
-credential) every job passed: run 50663880243 there. The same app, charter
-and instructions with a real agent on this machine: 2 min 3 s, 53 turns,
+is an instructions file. A pull request there got its comment from two real
+agents, 4 min 21 s after the run started (run 50664998506, second attempt;
+the first had a mistyped credential): two bugs, one of them the drawer's
+category counts, reported by both agents in different words and listed once.
+The same app, charter and instructions with a real agent on this machine: 2 min 3 s, 53 turns,
 $0.21. It made a text note and a checklist, edited, deleted and restored
 them, and reported three low-confidence oddities (the drawer's "Default 0/2"
 count, "Convert to checklist" doing nothing it could see, swipe-to-delete

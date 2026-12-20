@@ -74,8 +74,9 @@ def find(agent_out, agent_report):
         pass
     if envelope:
         if envelope.get("is_error"):
-            sys.exit(f"The agent stopped early ({envelope.get('subtype')}): "
-                     f"{str(envelope.get('result'))[:500]}")
+            why = envelope.get("subtype")
+            sys.exit("The agent failed" + (f" ({why})" if why not in (None, "success") else "")
+                     + f": {str(envelope.get('result'))[:500]}")
         report = envelope.get("structured_output")
         if report is None and isinstance(envelope.get("result"), str):
             report = parsed(envelope["result"])

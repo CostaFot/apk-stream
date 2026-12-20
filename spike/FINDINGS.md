@@ -480,6 +480,47 @@ display to 1200x540 but left the window at 540x1200, so the picture came out
 squashed until the next turn. `server.py` follows the window from apksim's
 `display-changed` line, and none was printed.
 
+## Agents: the screen as text
+
+Tried 2026-12-20 for COS-412, headless on this machine and in the local
+session image. apksim's control socket has `dump-views`: JSON of every
+window's views, bounds in display pixels. Compose comes through as virtual
+views (its accessibility nodes) with `text`, `desc` (content description),
+`checked` and `selected`, and a clickable node holds the text of what's
+inside it. server.py's `/views` turns that into one line per thing to read
+or touch, the way a screen reader merges a node:
+
+| App, first screen | UI | dump-views, pretty / minified | `/views` as the agent reads it |
+|---|---|---|---|
+| Not a Phone | Compose | 83 / 18 KB | 1.1 KB, 28 lines |
+| Now in Android (demo) | Compose | 87 / 16 KB | 0.4 KB, 15 lines |
+| Deckard | Compose | 48 / 11 KB | 0.8 KB, 18 lines |
+| Privacy Friendly Notes | Views | 26 / 8 KB | 0.2 KB, 7 lines |
+| the GL test app | `GLSurfaceView` | 4 / 2 KB | nothing: a screenshot is the only way |
+
+Icon buttons read by their content description (Now in Android's "Search",
+"Settings"). A game or GL screen gives one big surface with nothing inside,
+so `/views` flags it as a canvas. No Flutter app was tried: none was on disk.
+
+**An agent's task.** Through the front door's MCP endpoint (agent.py), Not
+a Phone uploaded with `curl -T`, then its Type and Scroll tests passed in 7
+calls with about 5.9 KB of replies in all (~1,700 tokens). One `steps` call
+tapped the Type card, tapped the field that card opens, typed and pressed
+Enter: each tap is matched against the screen as it is when its turn comes.
+After the first look an action answers with what changed; Back to a screen
+seen before is diffed against that screen (0.4 KB instead of 1.2).
+
+**Timing, locally.** `/views` 46 ms. An action waits until the app has posted
+no frame (`gpu` latches) for 0.4 s, at most 3 s: a tap 0.6–1.1 s all told,
+tap + type + Enter in one call 1.3 s. A screen that keeps animating reports
+that it was still moving.
+
+**Seen on the way.** Right after an install the socket answers before the
+app's main thread can, and `dump-views` says `no main looper (not an app
+process)` for a moment; `/views` retries. Every request on the socket puts
+an `I droidsim-ctl: request: ...` line in logcat, a dozen per action, so
+`/logcat` leaves that tag out (`droidsim-ctl:S`).
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

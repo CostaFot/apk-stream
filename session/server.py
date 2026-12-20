@@ -20,6 +20,11 @@ viewer connects, and the location after each change). GET /screenshot (?at=
 the player's local time, for the file's name) is a PNG of the app's display, as
 a download.
 
+For agents (the front door's MCP endpoint drives these): GET /views is what's
+on the screen as a short list (views()), POST /act does a list of taps,
+swipes, keys and text and answers with the screen once it settles (act()),
+GET /logcat?n= is the end of the app's log.
+
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
 APP_EVENTS (apksim's stdout, which start.sh copies to a file), APP_ORIENTATION
 (written "landscape" to have start.sh run the app on its side).
@@ -406,6 +411,122 @@ def send_device(ws: WebSocket):
     send_location(ws)
 
 
+CANVASES = ("SurfaceView", "GLSurfaceView", "TextureView", "FlutterView", "FlutterSurfaceView",
+            "SDLSurface", "UnityPlayer", "GodotView")
+
+
+def views():
+    """What's on the screen, for an agent: one item per thing to read or
+    touch, from apksim's dump-views (every window's views, Compose's nodes as
+    virtual views). A clickable item takes the text of everything inside it,
+    as a screen reader would read a merged node. x, y is its centre in display
+    pixels, where input taps. canvas: a view that draws its own pixels (GL,
+    a game, Flutter), whose contents only a screenshot shows."""
+    for tries in range(20):
+        try:
+            d = json.loads(ctl.cmd("dump-views"))
+            break
+        except RuntimeError as e:
+            # The socket answers a moment before the app's main thread can
+            # (after an install, or when the app restarts).
+            if "no main looper" not in str(e) or tries == 19:
+                raise
+            time.sleep(0.5)
+    dw, dh = d["display"]["width"], d["display"]["height"]
+    items, canvas = [], False
+
+    def visible(n):
+        return n.get("visibility", "VISIBLE") == "VISIBLE" and n.get("shown", True)
+
+    def label(n):
+        out = [n[k] for k in ("text", "desc") if n.get(k)]
+        for c in n.get("children") or []:
+            if visible(c):
+                out += label(c)
+        return out
+
+    def walk(n, dx, dy):
+        nonlocal canvas
+        if not visible(n):
+            return
+        x0, y0, x1, y1 = n["bounds"]
+        x0, y0, x1, y1 = x0 + dx, y0 + dy, x1 + dx, y1 + dy
+        on = x1 > max(x0, 0) and y1 > max(y0, 0) and x0 < dw and y0 < dh
+        cls = n["class"].rsplit(".", 1)[-1]
+        if on and cls in CANVASES and (x1 - x0) * (y1 - y0) > dw * dh / 4:
+            canvas = True
+        item = {"x": (max(x0, 0) + min(x1, dw)) // 2, "y": (max(y0, 0) + min(y1, dh)) // 2}
+        if "checked" in n:
+            item["checked"] = bool(n["checked"])
+        if on and n.get("clickable"):
+            kind = "field" if "EditText" in cls else "check" if "checked" in n else "button"
+            items.append({"kind": kind, "label": " · ".join(label(n)), **item})
+            return
+        if on and (n.get("text") or n.get("desc")):
+            kind = "field" if "EditText" in cls else "text"
+            items.append({"kind": kind, "label": n.get("text") or n.get("desc"), **item})
+        for c in n.get("children") or []:
+            walk(c, dx, dy)
+
+    for w in d["windows"]:
+        root, frame = w["root"], w.get("frame") or [0, 0, 0, 0]
+        # A dialog's views may be placed within its own window: move them to
+        # where the window is on the display.
+        local = root["bounds"][:2] == [0, 0] and frame[:2] != [0, 0]
+        walk(root, frame[0] if local else 0, frame[1] if local else 0)
+    return {"app": window.title, "width": dw, "height": dh, "rotation": d["display"].get("rotation", 0),
+            "canvas": canvas, "items": items}
+
+
+def latches():
+    """apksim's count of frames the app has posted (`gpu` latches=N)."""
+    m = re.search(rb"\blatches=(\d+)", ctl.cmd("gpu"))
+    return int(m[1]) if m else 0
+
+
+def settle(quiet=0.4, most=3.0):
+    """Wait until the app has posted no frame for `quiet` seconds, at most
+    `most`. False if it was still drawing (an animation, a spinner)."""
+    start = since = time.monotonic()
+    last = latches()
+    while time.monotonic() - start < most:
+        time.sleep(0.1)
+        now = latches()
+        if now != last:
+            last, since = now, time.monotonic()
+        elif time.monotonic() - since >= quiet:
+            return True
+    return False
+
+
+def act(actions: list) -> dict:
+    """Do an agent's actions in order, each given time to land, then wait for
+    the screen to settle and say what's on it. An action: {"t": "tap", "x",
+    "y"}, {"t": "swipe", "x1", "y1", "x2", "y2", "ms"}, {"t": "text", "s"},
+    {"t": "key", "k"} (BACK, ENTER, DEL, ...), {"t": "wait", "ms"}."""
+    for i, a in enumerate(actions):
+        t = a.get("t")
+        if t == "tap":
+            ctl.cmd(f"input tap {int(a['x'])} {int(a['y'])}")
+        elif t == "swipe":
+            ctl.cmd(f"input swipe {int(a['x1'])} {int(a['y1'])} {int(a['x2'])} {int(a['y2'])} "
+                    f"{int(a.get('ms', 300))}")
+        elif t == "text":
+            ctl.cmd("input text " + json.dumps(str(a["s"])))
+        elif t == "key":
+            if not re.fullmatch(r"[A-Z0-9_+]+", str(a["k"])):
+                raise ValueError(f"no such key: {a['k']!r}")
+            ctl.cmd(f"input key {a['k']}")
+        elif t == "wait":
+            time.sleep(min(float(a.get("ms", 500)), 10000) / 1000)
+        else:
+            raise ValueError(f"no such action: {t!r}")
+        if i < len(actions) - 1 and t != "wait":
+            settle(quiet=0.2, most=1.0)
+    settled = settle()
+    return {"settled": settled, **views()}
+
+
 def screenshot_name(at: str):
     """As Android names them, Screenshot_20261220-011530_Not a Phone.png, at
     the player's own time (at) if it sent one."""
@@ -438,9 +559,39 @@ class Handler(BaseHTTPRequestHandler):
             plain = name.encode("ascii", "replace").decode().replace("?", "_")
             return self._reply(200, "image/png", ctl.cmd("screenshot"), {
                 "Content-Disposition": f"attachment; filename=\"{plain}\"; filename*=UTF-8''{quote(name)}"})
+        if url.path == "/views":
+            try:
+                return self._reply(200, "application/json", json.dumps(views()).encode())
+            except RuntimeError as e:          # "ERR ..." from the control socket
+                return self._reply(503, "application/json", json.dumps({"error": str(e)}).encode())
+        if url.path == "/logcat":
+            n = max(1, min(int(parse_qs(url.query).get("n", ["80"])[0]), 1000))
+            # Without our own requests to the socket, which an agent's every
+            # action adds a dozen of.
+            return self._reply(200, "text/plain; charset=utf-8",
+                               ctl.cmd(f"logcat -t {n} droidsim-ctl:S *:V"))
         if url.path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
             return self._websocket()
         self._reply(404, "text/plain", b"not found")
+
+    def do_POST(self):
+        """POST /act: an agent's actions, {"actions": [...]} (see act()); the
+        answer is what's on the screen once it settles."""
+        url = urlparse(self.path)
+        size = int(self.headers.get("Content-Length") or 0)
+        body = self.rfile.read(size) if 0 < size <= 1 << 20 else b""
+        if not self._authorized(url.query):
+            return self._reply(403, "text/plain", b"forbidden")
+        if url.path != "/act":
+            return self._reply(404, "text/plain", b"not found")
+        try:
+            actions = json.loads(body)["actions"]
+            if not isinstance(actions, list) or len(actions) > 50:
+                raise ValueError("actions: a list of at most 50")
+            out = act(actions)
+        except (ValueError, KeyError, TypeError, RuntimeError) as e:
+            return self._reply(400, "application/json", json.dumps({"error": str(e)}).encode())
+        self._reply(200, "application/json", json.dumps(out).encode())
 
     def _reply(self, code, ctype, body, headers=None):
         self.send_response(code)

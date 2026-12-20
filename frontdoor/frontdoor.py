@@ -10,7 +10,8 @@ RAILWAY_PROJECT (or Railway's own RAILWAY_PROJECT_ID), RAILWAY_ENVIRONMENT
 (apk-stream-session), IDLE_SECONDS (90: a phone nobody's page has asked
 about for this long is stopped), MAX_MINUTES (10 per phone), MAX_PHONES (5 at
 once), DAILY_PHONE_HOURS (10: phone time shared by everyone per UTC day; 0 for
-no budget), FRONTDOOR_PASSWORD, SWEEP_ON_START.
+no budget), FRONTDOOR_PASSWORD, SWEEP_ON_START, and for agents AGENT_KEYS and
+AGENT_IDLE_SECONDS (agent.py).
 
 The budget is what keeps the Railway bill bounded: Railway's spend limits are
 per workspace, and its hard limit takes every project offline. Phone time
@@ -28,6 +29,8 @@ FRONTDOOR_PASSWORD is asked for on the page before a phone starts. Listening
 anywhere but localhost without one, the front door starts nothing.
 SWEEP_ON_START=1 destroys every sandbox in the environment at start-up, for
 the ones a crash left running: set it only where nothing else makes them.
+
+Agents get phones too, through an MCP endpoint at /mcp (agent.py).
 """
 
 import hmac
@@ -38,6 +41,7 @@ import secrets
 import shutil
 import signal
 import subprocess
+import sys
 import tempfile
 import threading
 import time
@@ -46,6 +50,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import unquote
 
+import agent
 import backends
 
 HERE = Path(__file__).parent
@@ -322,10 +327,13 @@ def unpack_set(path, filename):
 
 
 class Session:
-    def __init__(self, path, info, owned=True, preinstalled=None):
+    def __init__(self, path, info, owned=True, preinstalled=None, sid=None, owner=None, idle=IDLE):
         """path: the APK or the folder holding a split set, deleted at the end
-        if owned. preinstalled: a sample's folder in the Railway checkpoint."""
-        self.id = secrets.token_urlsafe(9)
+        if owned. preinstalled: a sample's folder in the Railway checkpoint.
+        owner: the agent key that started it (None: the page). idle: seconds
+        without a heartbeat before it stops."""
+        self.id = sid or secrets.token_urlsafe(9)
+        self.owner, self.idle = owner, idle
         self.path, self.owned, self.preinstalled, self.app = path, owned, preinstalled, info
         self.token = secrets.token_urlsafe(18)
         self.created = self.seen = time.time()
@@ -402,6 +410,7 @@ class Session:
         return {"id": self.id, "state": self.state, "app": self.app, "steps": self.steps,
                 "error": self.error, "readyAt": self.ready_at, "endedWhy": self.ended_why,
                 "player": self.phone.player if self.state == "ready" else None,
+                "agent": self.owner is not None,
                 "age": round(time.time() - self.created, 1)}
 
 
@@ -420,6 +429,34 @@ def over_budget():
     return BUDGET > 0 and used_today() >= BUDGET
 
 
+def capacity_refusal():
+    """None if another phone may start, else (code, message)."""
+    if over_budget():
+        return 429, (f"Today’s phone time is used up ({BUDGET / 3600:g} hours, shared by "
+                     "everyone). It starts again at midnight UTC.")
+    if sum(s.state in ("starting", "ready") for s in SESSIONS.values()) >= MAX_PHONES:
+        return 429, (f"{MAX_PHONES} phones are already running, the most at once. "
+                     "End one, or wait for it to shut down.")
+    return None
+
+
+def start_sample(sample, **kw):
+    """A phone for one of SAMPLES."""
+    path = _sample_path(sample)
+    info = {"file": path.name, "size": sample["size"], "package": sample["package"],
+            "version": sample["version"], "name": sample["name"]}
+    if path.is_file():
+        info["abis"] = sorted(native_abis(path))
+    else:
+        apks = sorted(path.glob("*.apk"))
+        info["abis"] = sample.get("abis") or sorted(set().union(*map(native_abis, apks)))
+        info["parts"] = sample.get("files") or [p.name for p in apks]
+    s = Session(str(path), info, owned=False,
+                preinstalled=sample.get("parts") if BACKEND.name == "railway" else None, **kw)
+    SESSIONS[s.id] = s
+    return s
+
+
 def reaper():
     while True:
         time.sleep(5)
@@ -427,8 +464,9 @@ def reaper():
         spent = over_budget()
         for s in list(SESSIONS.values()):
             if s.state in ("starting", "ready"):
-                if now - s.seen > IDLE:
-                    s.end("this tab stopped checking in")
+                if now - s.seen > s.idle:
+                    s.end("this tab stopped checking in" if s.owner is None
+                          else "the agent stopped calling")
                 elif now - s.created > MAX_AGE:
                     s.end(f"it reached the {MAX_AGE // 60}-minute limit")
                 elif spent:
@@ -483,6 +521,8 @@ class Handler(BaseHTTPRequestHandler):
                              "samples": [{"id": k, "name": v["name"], "about": v["about"],
                                           "size": v["size"]}
                                          for k, v in SAMPLES.items() if not v.get("hidden")]})
+        elif path == "/mcp":
+            self._json(405, {"error": "POST JSON-RPC here; there is no event stream."})
         elif m := re.fullmatch(r"/api/sessions/([\w-]+)", path):
             if s := self._session(m.group(1)):
                 s.seen = time.time()          # an open page polls: that's the heartbeat
@@ -492,6 +532,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = self.path.split("?")[0]
+        if path == "/mcp":
+            return agent.mcp(self)
+        if m := re.fullmatch(r"/api/upload/([\w-]+)/([^/]*)", path):
+            return agent.upload(self, m.group(1), m.group(2))
         if path == "/api/sessions":
             return self._upload()
         if m := re.fullmatch(r"/api/sessions/([\w-]+)/end", path):
@@ -500,6 +544,36 @@ class Handler(BaseHTTPRequestHandler):
                 self._json(200, s.public())
             return
         self._json(404, {"error": "not found"})
+
+    def do_PUT(self):                       # curl -T
+        if m := re.fullmatch(r"/api/upload/([\w-]+)/([^/]*)", self.path.split("?")[0]):
+            return agent.upload(self, m.group(1), m.group(2))
+        self._json(404, {"error": "not found"})
+
+    def do_DELETE(self):
+        self._json(405, {"error": "no sessions to end here"})
+
+    def _empty(self, code):
+        self.send_response(code)
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
+    def _text(self, code, text):
+        body = text.encode()
+        self.send_response(code)
+        self.send_header("Content-Type", "text/plain; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+
+    def _client_locked(self):
+        now = time.time()
+        fails = FAILS[self._client()] = [t for t in FAILS.get(self._client(), []) if now - t < 600]
+        return len(fails) >= 5
+
+    def _failed(self):
+        FAILS.setdefault(self._client(), []).append(time.time())
+        time.sleep(1)
 
     def _client(self):
         fwd = self.headers.get("X-Forwarded-For")
@@ -533,31 +607,13 @@ class Handler(BaseHTTPRequestHandler):
         if sample_id and not sample:
             self._drain(min(size, MAX_UPLOAD))
             return self._json(404, {"error": f"There's no sample called {sample_id}."})
-        refusal = self._password_refusal(size)
-        if not refusal and over_budget():
-            refusal = 429, (f"Today’s phone time is used up ({BUDGET / 3600:g} hours, shared by "
-                            "everyone). It starts again at midnight UTC.")
-        if not refusal and sum(s.state in ("starting", "ready") for s in SESSIONS.values()) >= MAX_PHONES:
-            refusal = 429, (f"{MAX_PHONES} phones are already running, the most at once. "
-                            "End one, or wait for it to shut down.")
+        refusal = self._password_refusal(size) or capacity_refusal()
         if refusal:
             if not self.close_connection and 0 < size <= MAX_UPLOAD:
                 self._drain(size)              # so the browser reads the answer
             return self._json(*refusal[:1], {"error": refusal[1]})
         if sample:
-            path = _sample_path(sample)
-            info = {"file": path.name, "size": sample["size"], "package": sample["package"],
-                    "version": sample["version"], "name": sample["name"]}
-            if path.is_file():
-                info["abis"] = sorted(native_abis(path))
-            else:
-                apks = sorted(path.glob("*.apk"))
-                info["abis"] = sample.get("abis") or sorted(set().union(*map(native_abis, apks)))
-                info["parts"] = sample.get("files") or [p.name for p in apks]
-            s = Session(str(path), info, owned=False,
-                        preinstalled=sample.get("parts") if BACKEND.name == "railway" else None)
-            SESSIONS[s.id] = s
-            return self._json(201, {"id": s.id})
+            return self._json(201, {"id": start_sample(sample).id})
         if not size:
             return self._json(400, {"error": "The upload was empty."})
         if size > MAX_UPLOAD:
@@ -627,6 +683,8 @@ def main():
         print("stopping every phone…", flush=True)
         end_all()
 
+
+agent.door = sys.modules[__name__]
 
 if __name__ == "__main__":
     main()

@@ -306,7 +306,8 @@ function render(s) {
     panel.innerHTML = `<p class="eyebrow">Running</p><h1>${name}</h1>
       <p>Started in ${s.readyAt.toFixed(1)} s.</p>
       <button id="end">End session</button>
-      <p class="fine">Ends after ${config.maxMinutes} minutes or when you close the tab.</p>`;
+      <p class="fine">${s.agent ? `An agent is driving it. Ends after ${config.maxMinutes} minutes, or when the agent stops it.`
+                                   : `Ends after ${config.maxMinutes} minutes or when you close the tab.`}</p>`;
     $('end').onclick = () => end(s.id);
   } else if (s.state === 'failed') {
     clearInterval(clockTimer); caption.textContent = 'didn’t start';

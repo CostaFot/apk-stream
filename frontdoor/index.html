@@ -142,6 +142,21 @@
     main { grid-template-columns: 1fr; justify-items: center; gap: 24px; }
     .panel { order: -1; text-align: center; }
   }
+  /* the FAQ */
+  dialog.how {
+    width: min(560px, calc(100vw - 32px)); max-height: calc(100vh - 48px); padding: 26px 28px 14px;
+    border: 0; border-radius: 14px; background: #e4ebea; color: var(--ink);
+    box-shadow: 0 24px 60px -20px #0d0f12aa;
+  }
+  dialog.how::backdrop { background: #14201e66; }
+  .how h2 { font: 600 24px/1.2 var(--sans); letter-spacing: -0.02em; margin: 0 40px 6px 0; }
+  .how h3 { font: 600 15px/1.35 var(--sans); margin: 18px 0 4px; }
+  .how p { margin: 0 0 8px; font-size: 15px; }
+  .how code { font: 12px var(--mono); }
+  .how a { color: inherit; text-underline-offset: 3px; }
+  .how form { position: absolute; top: 16px; right: 16px; }
+  .how .close { margin: 0; padding: 5px 10px; font: 500 12px var(--mono); }
+
   @media (prefers-reduced-motion: reduce) {
     *, *::after { animation: none !important; transition: none !important; }
   }
@@ -162,13 +177,19 @@
 </main>
 <footer>
   <!-- links open in a new tab, so a phone running here keeps its page -->
+  <a href="#faq" id="how-link">FAQ</a>
   <a href="https://github.com/CostaFot/apk-stream" target="_blank" rel="noopener">View source ↗</a>
 </footer>
+<dialog class="how" id="how" aria-labelledby="how-title">
+  <h2 id="how-title">FAQ</h2>
+  <form method="dialog"><button class="quiet close" aria-label="Close">Close</button></form>
+  <div id="how-body"></div>
+</dialog>
 <input type="file" id="file" accept=".apk,.apks,.apkm,.xapk,application/vnd.android.package-archive" hidden>
 <script>
 const $ = id => document.getElementById(id);
 const main = $('main'), screen = $('screen'), panel = $('panel'), caption = $('caption'), file = $('file');
-let config = { where: '', idleSeconds: 90, maxMinutes: 10, budgetHours: 0, usedHours: 0, internet: 'always', ipMinutes: 0, samples: [] };
+let config = { where: '', idleSeconds: 90, maxMinutes: 10, budgetHours: 0, usedHours: 0, internet: 'always', ipMinutes: 0, ipPhones: 1, samples: [] };
 let password = '';
 let current = null, pollTimer = null, clockTimer = null, framed = null;
 
@@ -350,6 +371,55 @@ addEventListener('message', e => {
 });
 function clearTimers() { clearTimeout(pollTimer); clearInterval(clockTimer); }
 
+// The FAQ. Filled from the config when it opens, so the numbers are the
+// server's. /#faq opens it, for links from elsewhere.
+const how = $('how');
+const plural = (n, one) => `${n === 1 ? 'one' : n} ${one}${n === 1 ? '' : 's'}`;
+function faq() {
+  const c = config, offline = c.internet !== 'always';
+  const qa = [
+    ['Why does this exist?',
+     `The Android CLI can do a lot of cool new things lately.
+      This is an experiment to see how far they go, and what it costs.`],
+    ['Is this a real phone, or an emulator?',
+     `Neither. apksim, one of the Android CLI’s new commands, runs Android 17 as an ordinary Linux process, with no emulated hardware.
+      Each phone gets a machine of its own, made when you start it and destroyed when it ends.`],
+    ['How does the picture get here?',
+     `The app draws into a window on that machine. The window is recorded as H.264 video and streamed to this tab, which decodes it.
+      Your taps and keys go back the same way.`],
+    ['What happens to my APK?',
+     `It’s copied to the phone’s machine. When the phone ends, the machine is destroyed and the upload is deleted.`],
+    offline && ['My app is not connected to the internet?!',
+     `I like a stress-free life of not worrying what strangers do on a machine I own.
+      ${c.internet === 'password' ? 'The password turns the internet on.' : ''}`],
+    ['Why didn’t my app start?',
+     `If it has native code, it needs an x86_64 build of it: an ARM-only APK is turned away before anything starts.
+      There’s no Google Play Services, so no Google sign-in, Maps or push notifications.
+      Most apps work, but expect rough edges.`],
+    ['What are the limits?',
+     `A phone lasts ${c.maxMinutes} minutes, or until you close the tab.
+      ${!offline ? '' : `${c.internet === 'password' ? 'Without the password, an' : 'An'} address gets ${plural(c.ipPhones, 'phone')} at a time and ${c.ipMinutes} minutes a day.`}
+      ${c.budgetHours ? `Everyone shares ${plural(c.budgetHours, 'hour')} of phone time per day. This costs actual money.` : ''}`],
+    ['Can my agent use it?',
+     `Yes. Point it at the MCP endpoint, <code>${esc(location.origin)}/mcp</code>. It can start a phone, read the screen as text, tap, type, swipe, take screenshots and read logcat.
+      ${offline ? 'Without a key, its phones are offline.' : ''}`],
+    ['What can’t it do yet?',
+     `No sound, no pinch to zoom, and no camera.`],
+  ].filter(Boolean);
+  return qa.map(([q, a]) => `<h3>${q}</h3><p>${a}</p>`).join('');
+}
+function openHow() { $('how-body').innerHTML = faq(); if (!how.open) how.showModal(); }
+$('how-link').onclick = e => { e.preventDefault(); openHow(); };
+how.addEventListener('click', e => {                 // a click on the backdrop closes it
+  const r = how.getBoundingClientRect();
+  if (e.target === how && (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom)) how.close();
+});
+how.addEventListener('close', () => {
+  if (location.hash === '#faq') history.replaceState(null, '', location.pathname);
+});
+const wantHow = location.hash === '#faq';
+addEventListener('hashchange', e => { if (new URL(e.newURL).hash === '#faq') openHow(); });
+
 addEventListener('popstate', () => route());
 function route() {
   const m = location.pathname.match(/^\/s\/([\w-]+)$/);
@@ -359,6 +429,7 @@ function route() {
 fetch('/api/config').then(r => r.json()).then(c => {
   setConfig(c);
   route();
+  if (wantHow) openHow();
 });
 </script>
 </body>

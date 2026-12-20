@@ -551,7 +551,7 @@ class Handler(BaseHTTPRequestHandler):
                              "maxMinutes": MAX_AGE // 60, "budgetHours": BUDGET / 3600,
                              "usedHours": round(used_today() / 3600, 4),
                              "running": sum(s.state in ("starting", "ready") for s in SESSIONS.values()),
-                             "internet": INTERNET, "ipMinutes": IP_LIMIT / 60,
+                             "internet": INTERNET, "ipMinutes": IP_LIMIT / 60, "ipPhones": IP_PHONES,
                              "samples": [{"id": k, "name": v["name"], "about": v["about"],
                                           "size": v["size"]}
                                          for k, v in SAMPLES.items() if not v.get("hidden")]})

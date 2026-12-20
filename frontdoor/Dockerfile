@@ -3,8 +3,9 @@
 # GitHub on every push that changes frontdoor/; by hand, from the repo root:
 #   railway up frontdoor --path-as-root --service frontdoor
 # The service needs RAILWAY_TOKEN (a project token for the environment the
-# sandboxes run in) and FRONTDOOR_PASSWORD; without the password it starts
-# nothing.
+# sandboxes run in) and a volume at /data, which keeps the day's phone time
+# across deploys (USAGE_FILE in frontdoor.py). FRONTDOOR_PASSWORD, when set,
+# lets the phones of those who give it reach the internet.
 FROM docker.io/library/python:3.13-slim
 
 ARG RAILWAY_CLI=5.71.0

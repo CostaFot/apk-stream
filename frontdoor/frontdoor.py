@@ -11,14 +11,17 @@ RAILWAY_PROJECT (or Railway's own RAILWAY_PROJECT_ID), RAILWAY_ENVIRONMENT
 about for this long is stopped), MAX_MINUTES (10 per phone), MAX_PHONES (5 at
 once), DAILY_PHONE_HOURS (4: phone time shared by everyone per UTC day; 0 for
 no budget), IP_PHONES (1) and IP_MINUTES (30 a day): what one address may run
-without the password, FRONTDOOR_PASSWORD, SWEEP_ON_START, and for agents
-AGENT_KEYS and AGENT_IDLE_SECONDS (agent.py).
+without the password, USAGE_FILE, FRONTDOOR_PASSWORD, SWEEP_ON_START, and for
+agents AGENT_KEYS and AGENT_IDLE_SECONDS (agent.py).
 
 The budget is what keeps the Railway bill bounded: Railway's spend limits are
 per workspace, and its hard limit takes every project offline. Phone time
 counts from a phone being asked for until it stops. Once the day's time is
-used, no phone starts and the running ones are stopped. It is kept in memory,
-so a restart of the front door starts the day's count again.
+used, no phone starts and the running ones are stopped. The day's counts, the
+total and each address's, go to USAGE_FILE every few seconds (by default
+usage.json on the service's volume, RAILWAY_VOLUME_MOUNT_PATH), so a redeploy
+carries them over. With neither, they're kept in memory and a restart starts
+the day again.
 
 An upload is one APK, or a split APK set (.apks, .apkm, .xapk: a zip of a base
 APK and its config splits, the way the Play Store installs apps). From a set
@@ -68,6 +71,9 @@ BUDGET = float(os.environ.get("DAILY_PHONE_HOURS", "4")) * 3600
 IP_PHONES = int(os.environ.get("IP_PHONES", "1"))
 IP_LIMIT = float(os.environ.get("IP_MINUTES", "30")) * 60
 PASSWORD = os.environ.get("FRONTDOOR_PASSWORD", "")
+USAGE_FILE = os.environ.get("USAGE_FILE") or (
+    os.path.join(os.environ["RAILWAY_VOLUME_MOUNT_PATH"], "usage.json")
+    if os.environ.get("RAILWAY_VOLUME_MOUNT_PATH") else "")
 LOCAL = HOST in ("127.0.0.1", "localhost", "::1")
 # Whether a phone's app reaches the internet: always (here, with no password),
 # with the password, or never (a server with no password).
@@ -432,13 +438,70 @@ class Session:
 SESSIONS: dict[str, Session] = {}
 
 
+# What front doors before this one used today, from USAGE_FILE: the UTC day,
+# its phone-seconds, and each address's offline ones.
+CARRIED = {"day": "", "total": 0.0, "ips": {}}
+USAGE_LOCK = threading.Lock()
+_usage = {"saved": None, "failed": False}
+
+
+def utc_day(now):
+    return time.strftime("%Y-%m-%d", time.gmtime(now))
+
+
 def used_today(now=None, ip=None):
     """Phone-seconds used since midnight UTC, by every session, or with ip by
-    that address's offline ones."""
+    that address's offline ones, front doors before this one's included."""
     now = now or time.time()
     midnight = now - now % 86400
-    return sum(max(0.0, (s.stopped_at or now) - max(s.created, midnight))
-               for s in list(SESSIONS.values()) if ip is None or (s.ip == ip and not s.online))
+    carried = 0.0
+    if CARRIED["day"] == utc_day(now):
+        carried = CARRIED["total"] if ip is None else CARRIED["ips"].get(ip, 0.0)
+    return carried + sum(max(0.0, (s.stopped_at or now) - max(s.created, midnight))
+                         for s in list(SESSIONS.values())
+                         if ip is None or (s.ip == ip and not s.online))
+
+
+def load_usage():
+    """Carry over today's counts from the front door before this one."""
+    if not USAGE_FILE:
+        print("phone time: in memory only, so a restart starts the day again", flush=True)
+        return
+    try:
+        data = json.loads(Path(USAGE_FILE).read_text())
+        CARRIED.update(day=str(data["day"]), total=float(data["total"]),
+                       ips={str(k): float(v) for k, v in data["ips"].items()})
+    except FileNotFoundError:
+        pass
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as e:
+        print(f"phone time: couldn't read {USAGE_FILE} ({e}), so today starts at 0", flush=True)
+        return
+    print(f"phone time: kept in {USAGE_FILE}, {used_today() / 3600:.2f} h used today "
+          "before this start", flush=True)
+
+
+def save_usage(now=None):
+    """Write today's counts to USAGE_FILE, for the front door after this one."""
+    if not USAGE_FILE:
+        return
+    now = now or time.time()
+    with USAGE_LOCK:
+        ips = {s.ip for s in list(SESSIONS.values()) if s.ip and not s.online}
+        if CARRIED["day"] == utc_day(now):
+            ips |= CARRIED["ips"].keys()
+        data = {"day": utc_day(now), "total": round(used_today(now), 1),
+                "ips": {ip: t for ip in sorted(ips) if (t := round(used_today(now, ip), 1))}}
+        if data == _usage["saved"]:
+            return
+        try:
+            with open(USAGE_FILE + ".tmp", "w") as f:
+                json.dump(data, f)
+            os.replace(USAGE_FILE + ".tmp", USAGE_FILE)
+            _usage["saved"], _usage["failed"] = data, False
+        except OSError as e:
+            if not _usage["failed"]:          # once, not every few seconds
+                print(f"phone time: couldn't write {USAGE_FILE}: {e}", flush=True)
+            _usage["failed"] = True
 
 
 def ip_refusal(ip):
@@ -505,12 +568,14 @@ def reaper():
                     s.end("today’s phone time ran out")
                 elif s.ip in out and not s.online:
                     s.end(f"your {IP_LIMIT / 60:g} minutes for today ran out")
+        save_usage(now)
 
 
 def end_all():
     live = [s for s in SESSIONS.values() if s.state in ("starting", "ready")]
     for s in live:
         s.end("the server restarted")
+    save_usage()                         # now: the stops below can outlast the shutdown
     for s in live:                       # wait for each phone's stop to land
         if s.stopper:
             s.stopper.join(timeout=60)
@@ -709,6 +774,7 @@ def _interrupt(*_):
 
 
 def main():
+    load_usage()                         # before the reaper's first save
     threading.Thread(target=reaper, daemon=True).start()
     if os.environ.get("SWEEP_ON_START") == "1" and BACKEND.name == "railway":
         sweep()                              # before serving, so it can't catch a new phone

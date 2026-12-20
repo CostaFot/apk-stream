@@ -121,8 +121,13 @@ lasts at most `MAX_MINUTES` (10), and all phones share `DAILY_PHONE_HOURS`
 (4) per UTC day, counted from a phone being asked for until it stops. Past that, nothing starts and running phones stop;
 the page's header counts the time down. Railway's own spend limits are
 per workspace, and its hard limit ($50) would take every project offline,
-the website and analytics included. The count is in memory, so a redeploy
-resets the day's count.
+the website and analytics included. The day's counts (the total and each
+address's minutes) are written every few seconds to `usage.json` on the
+service's volume, mounted at `/data`, so a redeploy carries them over. A
+service with a volume has a few seconds of downtime on each deploy, as
+Railway never runs two deployments on one volume. Without a volume
+(`RAILWAY_VOLUME_MOUNT_PATH`) or `USAGE_FILE`, the counts are in memory and
+a restart resets them.
 
 `APP_EXTRAS` sets the launch extras (default `--es mode probe`, the black
 screen that turns white while touched, which "Measure latency" needs; the

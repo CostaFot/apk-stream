@@ -3,7 +3,9 @@
 # if it exits), and the session server in front.
 #
 # The app is /app/app.apk, or a split APK set: the .apk files in /app/parts
-# (a base and its config splits, as the Play Store hands them out).
+# (a base and its config splits, as the Play Store hands them out). With
+# neither, the phone waits for one: server.py takes an APK on PUT /apk and
+# puts it at /app/app.apk (APP_UPLOAD), and a later PUT replaces it.
 set -u
 W=${WIDTH:-540}; H=${HEIGHT:-1200}
 
@@ -94,6 +96,9 @@ if compgen -G '/app/parts/*.apk' > /dev/null; then
   APP=(run "$pkg")
 else
   APP=(/app/app.apk)
+  # No app yet: only then does server.py take one, so a phone started with
+  # its app (the front door's) keeps it.
+  [ -s /app/app.apk ] || export APP_UPLOAD=/app/app.apk
 fi
 # The app's window needs the display: wait for Xvfb's socket, at most 5 s.
 for _ in $(seq 1 250); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.02; done
@@ -101,13 +106,26 @@ for _ in $(seq 1 250); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.02; done
 if [ "${APP[0]}" != run ] || [ -n "${APP[1]}" ]; then
   (
     while true; do
+      if [ -n "${APP_UPLOAD:-}" ] && [ ! -s "$APP_UPLOAD" ]; then
+        echo "no app yet: waiting for an APK on PUT /apk" >&2
+        until [ -s "$APP_UPLOAD" ]; do sleep 0.1; done
+      fi
       profile=/app/profile.json
       [ -s "$NOW" ] && profile=$NOW
+      # Which file this run is, and how it ended, for server.py: an upload's
+      # answer waits for its own run to come up or fail.
+      run=$(stat -c %i "${APP[0]}" 2>/dev/null || echo 0)
+      echo "apk-stream run $run" >> "$EVENTS"
       # APP_EXTRAS: launch-intent extras, e.g. "--es mode probe" or "--ei fps 30"
       apksim "${APP[@]}" --window --scale 1 --audio null \
         --profile "$profile" --instance s ${APKSIM_ARGS:-} -- ${APP_EXTRAS:-} \
         > >(tee -a "$EVENTS") 2> >(tee -a "$APP_LOG" >&2)
-      echo "app exited with $?, restarting" >&2
+      rc=$?
+      echo "app exited with $rc, restarting" >&2
+      # 2 is apksim's "it couldn't start" (not an APK, no x86_64 code, minSdk
+      # too high): an uploaded one goes, and the phone waits for another.
+      [ "$rc" != 2 ] || [ -z "${APP_UPLOAD:-}" ] || rm -f "$APP_UPLOAD"
+      echo "apk-stream exit $run $rc" >> "$EVENTS"
       sleep 1
     done
   ) &

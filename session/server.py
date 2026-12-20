@@ -33,12 +33,20 @@ swipes, keys, text and screen sizes and answers with the screen once it
 settles (act()), GET /logcat?n=&level=&app= is the end of the app's log
 (AppLog.text()).
 
+A phone started with no app (no /app/app.apk and no /app/parts) waits for
+one: PUT /apk with an APK as the body (curl -T app.apk) installs it, starts
+it and answers once it is up (take_apk()); a later PUT replaces it. Until
+then /views, /act, /display and /screenshot answer 503. A phone started with
+its app refuses the PUT.
+
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
 SCREEN_SIDE (the X screen's side, which no window may pass), APP_EVENTS
 (apksim's stdout, which start.sh copies to a file), APP_LOG (its stderr, the
 same way), APP_PROFILE (the device as
 it is now, which start.sh starts the app on when it starts again), APKSIM_SOCK
-(the app's control socket, when the app runs as another user).
+(the app's control socket, when the app runs as another user), APP_UPLOAD
+(where an uploaded APK goes; start.sh sets it when the phone started with no
+app), UPLOAD_MB (the largest APK taken, 512).
 """
 
 import base64
@@ -56,6 +64,7 @@ import struct
 import subprocess
 import threading
 import time
+import zipfile
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urlparse
@@ -70,6 +79,8 @@ SIDE = int(os.environ.get("SCREEN_SIDE", "1680"))
 EVENTS = os.environ.get("APP_EVENTS", "/tmp/app.out")
 APP_LOG = os.environ.get("APP_LOG", "/tmp/app.log")
 NOW = os.environ.get("APP_PROFILE", "/tmp/profile.json")
+UPLOAD = os.environ.get("APP_UPLOAD", "")
+MAX_UPLOAD = int(os.environ.get("UPLOAD_MB", "512")) << 20
 SOCK = os.environ.get("APKSIM_SOCK") or os.path.expanduser(
     f"~/.apksim/run/{os.environ.get('INSTANCE', 's')}/control.sock")
 PAGE = (Path(__file__).parent / "player.html").read_bytes()
@@ -178,7 +189,11 @@ class Window:
     the player resizing it, and resizes the display to match. Moving it to an
     older size, after two quick turns, started a chase that never ended
     (COS-410). A "host_window" line is the display following such a move, so
-    the window is already that size."""
+    the window is already that size.
+
+    start.sh's loop writes "apk-stream run N" before each run and
+    "apk-stream exit N CODE" after it, N naming the file it ran: how an
+    upload's answer knows its own run from the one before (take_apk())."""
 
     OPENED = re.compile(rb"^DROIDSIM-RUN window .*?\bwindow=(\d+)x(\d+)\b.*?\bx11=(0x[0-9a-f]+)")
     TURNED = re.compile(rb"^DROIDSIM-RUN display-changed size=(\d+)x(\d+)")
@@ -188,10 +203,12 @@ class Window:
     ASKED = re.compile(rb"\breason=requestedOrientation")
     TAKEN = re.compile(rb"\brelaunched=0\b")
     MOVED = re.compile(rb"\breason=host_window_")
+    LOOP = re.compile(rb"^apk-stream (run|exit) (\d+)(?: (\d+))?")
 
     def __init__(self, w, h):
         self.size, self.seq, self.xid, self.opened, self.locked = (w, h), 0, None, 0.0, False
         self.rotation, self.title, self.up, self.turned = 0, "", False, False
+        self.run, self.ended = None, None  # the file running; (file, exit code) of the last to end
         self.x11 = ctypes.CDLL("libX11.so.6")
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
@@ -239,6 +256,12 @@ class Window:
 
     def read(self, line):
         """Take in one line of apksim's; the window's new size, if it has one."""
+        if m := self.LOOP.match(line):
+            if m[1] == b"run":
+                self.run, self.up = m[2].decode(), False
+            else:
+                self.ended = (m[2].decode(), int(m[3] or 0))
+            return None
         if m := self.UP.match(line):
             self.up = m[1] == b"resumed"
             return None
@@ -651,6 +674,8 @@ def handle_input(msg: dict, ws: WebSocket):
     t = msg.get("t")
     if t == "ping":
         ws.send(0x1, json.dumps({"t": "pong", "c": msg.get("c")}).encode())
+    elif waiting():
+        pass                               # no app yet to hear it
     elif t in ("down", "move", "up"):
         ctl.cmd(f"input {t} {int(msg['x'])} {int(msg['y'])}")
     elif t == "key":
@@ -851,6 +876,95 @@ def act(actions: list) -> dict:
     return {"settled": settled, **views()}
 
 
+class Refused(Exception):
+    def __init__(self, code, why, log=()):
+        super().__init__(why)
+        self.code, self.log = code, list(log)
+
+
+def waiting():
+    """The phone was started with no app and none has come yet: nothing
+    answers on the control socket, and a request for it would wait for good."""
+    return bool(UPLOAD) and not os.path.exists(UPLOAD)
+
+
+uploading = threading.Lock()
+
+
+def upload_refusal(size: int):
+    """Why an upload of `size` bytes isn't taken, before any of it is read."""
+    if not UPLOAD:
+        return 409, "This phone was started with its app. One started with none takes an APK here."
+    if size <= 0:
+        return 411, "Send the APK as the body, with its length: curl -T app.apk"
+    if size > MAX_UPLOAD:
+        return 413, f"That is {size / 1e6:.0f} MB; the limit is {MAX_UPLOAD / 1e6:.0f} MB."
+    return None
+
+
+def take_apk(rfile, size: int, wait: float = 120) -> dict:
+    """An APK for a phone that was started with none, or one to replace the
+    last upload: `size` bytes from rfile to APP_UPLOAD, where start.sh's loop
+    finds it. apksim installs it (the instance keeps the last app's data, and
+    a different package is installed beside it). Answers once its run is up,
+    at most `wait` seconds on, with the app's name; a file apksim can't start
+    is refused with apksim's own reason, and the phone waits for another."""
+    if no := upload_refusal(size):
+        raise Refused(*no)
+    if not uploading.acquire(blocking=False):
+        raise Refused(409, "Another upload is under way.")
+    try:
+        part, left = UPLOAD + ".part", size
+        with open(part, "wb") as f:
+            while left:
+                chunk = rfile.read(min(left, 1 << 20))
+                if not chunk:
+                    os.unlink(part)
+                    raise ConnectionError("the upload stopped short")
+                f.write(chunk)
+                left -= len(chunk)
+        try:
+            names = zipfile.ZipFile(part).namelist()
+        except zipfile.BadZipFile:
+            names = []
+        if "AndroidManifest.xml" not in names:
+            os.unlink(part)
+            raise Refused(422, "That is a set of APKs; this takes one APK." if any(
+                n.endswith(".apk") for n in names) else "That isn't an APK.")
+        os.chmod(part, 0o644)                # the app may run as another user
+        ino, t0, mark = str(os.stat(part).st_ino), time.monotonic(), applog.n
+        # A new app starts on the phone as it was at first: upright, free to turn.
+        window.locked, window.turned, window.ended = False, False, None
+        if os.path.exists(NOW):
+            _quietly(os.unlink, NOW)
+        os.replace(part, UPLOAD)
+        applog._add([[applog.now(), "!", "upload", f"An APK was uploaded ({size / 1e6:.1f} MB)"]])
+        asked = False
+        while time.monotonic() - t0 < wait:
+            if window.run == ino and window.up:
+                return {"app": window.title, "seconds": round(time.monotonic() - t0, 1)}
+            if window.ended and window.ended[0] == ino:
+                code = window.ended[1]
+                time.sleep(0.3)              # what apksim said about it is on its way in
+                with applog.cond:
+                    new = list(applog.entries)[-(applog.n - mark):] if applog.n > mark else []
+                said = [e[3] for e in new if not e[1] and not e[3].startswith("libunwind:")][-5:]
+                if code == 2:
+                    why = next((m.split(": ", 2)[-1] for m in reversed(said) if m.startswith("droidsim: ")),
+                               "apksim couldn't start it")
+                    raise Refused(422, f"It can't run here: {why}. The phone is waiting for another APK.", said)
+                raise Refused(422, f"The app ended before it showed anything (exit code {code}); "
+                                   "it is starting again. /logcat has its log.", said)
+            # The app before this one has to go, once it can hear it.
+            if not asked and window.run != ino and window.up:
+                asked = True
+                _quietly(ctl.cmd, "quit")
+            time.sleep(0.05)
+        raise Refused(504, f"The app showed nothing for {wait:.0f} s. /logcat has its log.")
+    finally:
+        uploading.release()
+
+
 def screenshot_name(at: str):
     """As Android names them, Screenshot_20261220-011530_Not a Phone.png, at
     the player's own time (at) if it sent one."""
@@ -876,6 +990,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(403, "text/plain", b"forbidden")
         if url.path == "/":
             return self._reply(200, "text/html", PAGE)
+        if url.path in ("/display", "/screenshot", "/views") and waiting():
+            return self._no_app()
         if url.path == "/display":
             return self._reply(200, "application/json", ctl.cmd("display"))
         if url.path == "/screenshot":
@@ -908,6 +1024,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._reply(403, "text/plain", b"forbidden")
         if url.path != "/act":
             return self._reply(404, "text/plain", b"not found")
+        if waiting():
+            return self._no_app()
         try:
             actions = json.loads(body)["actions"]
             if not isinstance(actions, list) or len(actions) > 50:
@@ -916,6 +1034,49 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError, TypeError, RuntimeError) as e:
             return self._reply(400, "application/json", json.dumps({"error": str(e)}).encode())
         self._reply(200, "application/json", json.dumps(out).encode())
+
+    def do_PUT(self):
+        """PUT /apk (curl -T app.apk): the app for a phone started with none
+        (take_apk()). ?wait= seconds for it to come up, 120 unless said. The
+        answer is JSON: the app's name, or {"error"}."""
+        size = int(self.headers.get("Content-Length") or 0)
+        if no := self._put_refusal():
+            if 0 < size <= 1 << 20:        # a small body is read, so the sender reads the answer
+                self.rfile.read(size)
+            return self._put_reply(*no)
+        try:
+            wait = min(max(float(parse_qs(urlparse(self.path).query).get("wait", ["120"])[0]), 0), 600)
+            out = take_apk(self.rfile, size, wait)
+        except Refused as e:
+            return self._put_reply(e.code, str(e), e.log)
+        except (ValueError, OSError) as e:
+            return self._put_reply(400, str(e))
+        self._put_reply(200, out)
+
+    def _put_refusal(self):
+        url = urlparse(self.path)
+        if not self._authorized(url.query):
+            return 403, "forbidden"
+        if url.path != "/apk":
+            return 404, "not found"
+        return upload_refusal(int(self.headers.get("Content-Length") or 0))
+
+    def handle_expect_100(self):
+        # curl asks before it sends a large body: refused here, it never sends it.
+        if self.command == "PUT" and (no := self._put_refusal()):
+            self._put_reply(*no)
+            return False
+        return super().handle_expect_100()
+
+    def _put_reply(self, code, out, log=()):
+        if code != 200:
+            out = {"error": out, **({"log": list(log)} if log else {})}
+        # Closed after it: whatever of a refused body wasn't read can't be a request.
+        self._reply(code, "application/json", json.dumps(out).encode() + b"\n", {"Connection": "close"})
+
+    def _no_app(self):
+        self._reply(503, "application/json", json.dumps(
+            {"error": "This phone has no app yet: PUT an APK to /apk (curl -T app.apk)."}).encode())
 
     def _reply(self, code, ctype, body, headers=None):
         self.send_response(code)

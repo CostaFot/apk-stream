@@ -1,7 +1,9 @@
 # One player's session: Xvfb + an APK running under apksim in a window +
 # server.py streaming it as H.264 over a WebSocket. Host-agnostic: any container
 # host that gives it a few CPU cores and an HTTP port. A split APK set mounted
-# at /app/parts runs instead of app.apk (adb installs it; see start.sh).
+# at /app/parts runs instead of app.apk (adb installs it; see start.sh). Built
+# with no app.apk beside this file, the phone starts empty and takes its app
+# on PUT /apk (server.py).
 #
 # No GPU is assumed: Mesa llvmpipe renders GL on the CPU. On a GPU host, drop
 # LIBGL_ALWAYS_SOFTWARE/GALLIUM_DRIVER and pass the GPU in.
@@ -24,7 +26,8 @@ ENV PATH=/root/.local/bin:$PATH \
     GALLIUM_DRIVER=llvmpipe
 RUN android --no-metrics --version && android --no-metrics apksim -- --version
 
-COPY app.apk profile.json server.py player.html start.sh /app/
-ENV PORT=8080 APP_EXTRAS="--es mode probe"
+# app.ap[k]: app.apk if it is there (a pattern may match nothing, a name may not).
+COPY app.ap[k] profile.json server.py player.html start.sh /app/
+ENV PORT=8080
 EXPOSE 8080
 CMD ["bash", "/app/start.sh"]

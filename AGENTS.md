@@ -22,7 +22,8 @@ session ends.
     exits, on `/tmp/profile.json` once server.py has written one (the
     screen as it was). A split APK set mounted at
     `/app/parts` (base named `base.apk`) is installed through apksim's adbd
-    instead of `app.apk` (gitignored: copy one in).
+    instead of `app.apk` (gitignored: copy one in). With neither, the phone
+    starts empty and waits for an upload (`PUT /apk`, below).
   - `server.py` serves the player and a WebSocket: H.264 out, one frame per
     message; input and ping in. It follows the window when the app turns or
     the screen changes size (`size` messages), keeps the new size for the
@@ -33,7 +34,10 @@ session ends.
     outlives the app), D and V from the running app's buffer, polled once a
     second while a viewer is connected, and a line for each run's end from
     `/tmp/app.out`. `/logcat` serves the same. `/views` is the screen as text (apksim's
-    `dump-views`).
+    `dump-views`). `PUT /apk` (`curl -T app.apk`, the token as for the rest)
+    gives a phone that started with no app its APK, or replaces the last
+    upload, and answers once the app is up; a phone started with its app
+    refuses it, so the front door's phones do. One APK, not a split set.
   - `player.html` decodes with WebCodecs: Back, Rotate, Size (presets, dp,
     or the front door's corner to drag), Dark mode, Tilt, Location (and a
     walk in circles), Screenshot, Restart, Logcat (a sheet over the screen,
@@ -89,15 +93,19 @@ session ends.
     start.
   - `runner/phone.sh`: one phone with no front door and no Railway, on
     whatever machine runs it (docker or podman): builds the session image
-    with Not a Phone, prints the screen as text before and after a tap, and
-    times each part. `.github/workflows/phone-on-runner.yml` runs it on a
-    GitHub runner, by hand.
+    with no app, starts a phone, uploads Not a Phone to it, prints the screen
+    as text before and after a tap, and times each part. With `PHONE_URL` it
+    does the same to a phone that is already running.
+    `.github/workflows/phone-on-runner.yml` runs it on a GitHub runner, by
+    hand: the phone is started in one step and gets its APK in a later one.
+    Its `service` job has the phone as a `services:` container, and needs an
+    image the runner can pull (none is published: COS-429).
   - `ctl.py` (control-socket client), `measure.py`, `encode.py`,
     `capture.py`, `container/` (no-GPU density tests): measuring.
   - `testapps/spin`: a test app with three modes by launch extra: GL (400
     triangles, `--ei fps N` caps it), `--es mode compose`, `--es mode probe`
-    (black, white while touched). The session image's `APP_EXTRAS` defaults
-    to the probe; the front door's phones run with none.
+    (black, white while touched). Pass them in `APP_EXTRAS`; the image has
+    no default.
 
 ## Running locally
 
@@ -108,6 +116,14 @@ cp frontdoor/samples/notaphone.apk session/app.apk
 podman build -t apk-stream-session session/
 podman run --rm -p 127.0.0.1:8080:8080 -e STREAM_TOKEN=local apk-stream-session
 # open http://127.0.0.1:8080/?t=local
+```
+
+Or a phone that starts empty and takes its app afterwards (the image built
+with no `session/app.apk`):
+
+```bash
+podman run --rm -p 127.0.0.1:8080:8080 -e STREAM_TOKEN=local apk-stream-session
+curl -T frontdoor/samples/notaphone.apk 'http://127.0.0.1:8080/apk?t=local'
 ```
 
 The front door, with phones in podman (needs the image above) or in Railway
@@ -226,6 +242,11 @@ staging's checkpoint whole.
   that: D and V are only in the app's own buffer, which dies with it. So a
   crash keeps its trace, but the D and V lines of its last second or so
   (since the last poll) are gone.
+- A phone takes an upload (`PUT /apk`) only if it started with no
+  `/app/app.apk` and no `/app/parts`. The Railway checkpoint always has an
+  `app.apk` (`setup.sh` puts one there, `warm.sh` starts it), so a sandbox
+  never does. A file apksim can't start (exit code 2) is removed, and the
+  phone waits for another.
 - The stream captures the X window (Xvfb + ffmpeg `x11grab`). Don't drive it
   through `android apksim -- screenshot` (~430 ms of CLI start-up per call)
   or the socket's `screenshot` (PNG only, ~106 ms on a busy frame).

@@ -1,13 +1,25 @@
-# A phone on a GitHub runner, with no front door and no Railway (COS-428):
-# spike/runner/phone.sh builds the session image with Not a Phone in it,
-# starts it and prints the screen as text before and after a tap, with how
+# A phone on a GitHub runner, with no front door and no Railway (COS-428),
+# that takes its APK after it starts (COS-429): the image is built with no app
+# in it and a phone started from it, and a later step uploads Not a Phone
+# (PUT /apk), prints the screen as text before and after a tap, and says how
 # long each part took. The numbers go in the run's summary.
 #
+# The phone starts before the APK exists, as a `services:` container does.
+# The `phone` job starts it with docker run, because a services: container
+# needs an image the runner can pull and there is none published. The
+# `service` job is the same test with the phone as a services: container; it
+# runs only when given such an image.
+#
 # By hand: gh workflow run phone-on-runner.yml
+#          gh workflow run phone-on-runner.yml -f image=registry.example.com/apk-stream-session
 name: Phone on a runner
 
 on:
   workflow_dispatch:
+    inputs:
+      image:
+        description: "A session image the runner can pull (built from session/ with no app.apk), for the services: job. Empty: skip it."
+        default: ""
 
 permissions:
   contents: read
@@ -16,13 +28,58 @@ jobs:
   phone:
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    env:
+      PHONE_URL: http://127.0.0.1:8080
+      # Only this runner can reach the phone; the token is here to be used.
+      PHONE_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
-      - name: Build a phone, start it, look and tap
+      - name: Build the phone's image, with no app in it
+        run: |
+          SECONDS=0
+          docker build -q -t apk-stream-session session/
+          size=$(docker image inspect apk-stream-session --format '{{.Size}}' | awk '{ printf "%.2f GB", $1 / 1e9 }')
+          echo "Image build: $SECONDS s, $size" | tee -a "$GITHUB_STEP_SUMMARY"
+      - name: Start a phone, before there is an APK
+        run: docker run -d --name phone -p 127.0.0.1:8080:8080 -e STREAM_TOKEN="$PHONE_TOKEN" apk-stream-session
+      # Where a real workflow builds its app.
+      - name: Upload the APK, look and tap
         run: SHOT="$RUNNER_TEMP/screen.png" spike/runner/phone.sh
+      - name: The phone's log
+        if: failure()
+        run: docker logs --tail 80 phone
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: screen
+          path: ${{ runner.temp }}/screen.png
+          if-no-files-found: ignore
+
+  service:
+    if: inputs.image != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    services:
+      phone:
+        image: ${{ inputs.image }}
+        env:
+          STREAM_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
+        ports:
+          - 8080:8080
+        options: >-
+          --health-cmd "curl -fsS http://127.0.0.1:8080/health"
+          --health-interval 2s --health-retries 30
+    env:
+      # A job that itself runs in a container reaches it at http://phone:8080.
+      PHONE_URL: http://127.0.0.1:8080
+      PHONE_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Upload the APK, look and tap
+        run: SHOT="$RUNNER_TEMP/screen.png" spike/runner/phone.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screen-service
           path: ${{ runner.temp }}/screen.png
           if-no-files-found: ignore

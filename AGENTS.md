@@ -27,7 +27,10 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
   WebCodecs, has Back, Rotate, Dark mode, Tilt, Location and Screenshot, and
   the latency probe. `app.apk` is gitignored: copy one in.
   A split APK set mounted at `/app/parts` (base named `base.apk`) runs
-  instead; `start.sh` installs it through apksim's adbd.
+  instead; `start.sh` installs it through apksim's adbd. On Railway,
+  `limits.sh` runs first as root: the app runs as the user `phone`, held to
+  2 vCPU, 3 GB and 1 Mbit/s sent on average, with no mail ports and no
+  private network (FINDINGS.md, "A ceiling on what one phone costs").
 - `frontdoor/`: the page that takes an APK or a split APK set (`.apkm`,
   `.xapk`, `.apks`) and starts a phone for it. `frontdoor.py` is the server
   (upload, checks, picking a set's parts, sessions, the idle reaper);
@@ -40,7 +43,8 @@ Read `spike/FINDINGS.md` before changing direction: every measurement so far
   endpoint at `/mcp` for other people's agents (COS-412): start a phone,
   read its screen as text (server.py's `/views`, from apksim's
   `dump-views`), tap, type, swipe, batched steps, screenshot, logcat. Keys
-  in `AGENT_KEYS` (`name=key,...`); none needed on localhost without it.
+  in `AGENT_KEYS` (`name=key,...`) are optional: a key gets phones with
+  internet, no key gets offline ones, like the page without the password.
 - `sample/`: Not a Phone, our own sample app (Compose, release build): a
   hardware test for a phone that isn't there. Sixteen tests show what the
   stream does (touch, scrolling, typing, Rotate, Dark mode, animation, GL,
@@ -77,8 +81,8 @@ python3 frontdoor/frontdoor.py                      # http://127.0.0.1:8000
 BACKEND=railway RAILWAY_PROJECT=c10f0f4e-758b-45ff-b493-8bd29fa8ff36 python3 frontdoor/frontdoor.py
 ```
 
-Ctrl-C stops every phone it started. Locally it asks for no password unless
-`FRONTDOOR_PASSWORD` is set.
+Ctrl-C stops every phone it started. Locally, with no `FRONTDOOR_PASSWORD`,
+every phone is online and there are no per-address limits.
 
 It also runs as the Railway service `frontdoor` in the apk-stream project
 (`railway domain list -s frontdoor -e production` gives its URL). The
@@ -97,17 +101,24 @@ uncommitted work for a test:
 railway up frontdoor --path-as-root --service frontdoor --detach
 ```
 
-The service needs `FRONTDOOR_PASSWORD` (asked for on the page before a phone
-starts; without it nothing starts) and `RAILWAY_TOKEN`, a project token for
-the production environment, which its Railway CLI uses to make sandboxes.
-Costa sets both; never put either in the repo or a chat. `MAX_PHONES=5` caps
+Anyone may start a phone (COS-414), but its app gets no internet unless
+the page is given `FRONTDOOR_PASSWORD` or an agent uses a key from
+`AGENT_KEYS`: nearly every way to abuse a phone goes through its network,
+and an offline phone can only draw for the person who started it. Offline
+phones are limited per address (`IP_PHONES` 1 at once, `IP_MINUTES` 30 a
+day, from `X-Real-IP`, which Railway's edge sets); each phone's address, app
+and network go in the service log, for abuse reports. The service also
+needs `RAILWAY_TOKEN`, a project token for the production environment, which
+its Railway CLI uses to make sandboxes. Costa sets the password and the
+token; never put either in the repo or a chat. `MAX_PHONES=5` caps
 phones at once and `SWEEP_ON_START=1` destroys every sandbox in the
 environment when it starts, so don't keep hand-made sandboxes there while it
 redeploys.
 
-What bounds the bill: a phone lasts at most `MAX_MINUTES` (10), and all
-phones share `DAILY_PHONE_HOURS` (10) per UTC day, counted from a phone being
-asked for until it stops. Past that, nothing starts and running phones stop;
+What bounds the bill: each phone's app is held to 2 vCPU, 3 GB and (online)
+1 Mbit/s sent (`session/limits.sh`), about $0.32 an hour at worst; a phone
+lasts at most `MAX_MINUTES` (10), and all phones share `DAILY_PHONE_HOURS`
+(4) per UTC day, counted from a phone being asked for until it stops. Past that, nothing starts and running phones stop;
 the page's header counts the time down. Railway's own spend limits are
 per workspace, and its hard limit ($50) would take every project offline,
 the website and analytics included. The count is in memory, so a redeploy
@@ -201,6 +212,11 @@ they don't sign in to production with Costa's password.
   `/tmp/app.out`. An app that takes a turn itself (`relaunched=0`) keeps
   drawing at the old size, so one that asks for landscape at launch is
   started again on its side (FINDINGS.md, "Rotation and dark mode").
+- On Railway the app runs as `phone`, not root (`session/limits.sh`): its
+  `~/.android` is `/home/phone/.android` (root's is a link to it), its
+  control socket is under `/home/phone/.apksim`, and anything of the app's
+  (`android`, `adb`) goes through `as_app` in `start.sh`. A sandbox has no
+  `tc` and no nft `limit`/`quota`; sending is held by `limits.sh hold`.
 - `android apksim -- install` takes one APK; a split set goes in through
   `apksim -- adbd` and `adb install-multiple`. Merging the parts into one
   APK would mean re-signing it, which breaks Maps keys and Play Integrity.

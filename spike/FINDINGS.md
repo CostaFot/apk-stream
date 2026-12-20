@@ -584,6 +584,22 @@ stream's encoder) $0.14, ~4 GB with cache $0.11, the app's 1 Mbit/s $0.02
 and the stream's 2 Mbit/s cap $0.05: about $0.32. A phone still started in
 10 s (one APK) and 15 s (a split set) on staging, as before.
 
+**Offline phones.** With the caps in, the front door starts a phone for
+anyone, but without the password or an agent key the app's packets on eth0
+are all refused, DNS included (`APP_ONLINE=0`). As the app's user on
+staging: HTTPS fails at once, a lookup gives "Temporary failure in name
+resolution", UDP to 1.1.1.1 gives EPERM. The VM's own vsock services (ports
+3000 and 4000, Railway's) are out of reach too: an `AF_VSOCK` socket can't
+even be made ("Address family not supported"). The app still starts and
+runs the same; the page says "No internet on this one."
+
+**The visitor's address.** Railway's edge sends `X-Real-IP` and
+`X-Forwarded-For: <visitor>, <edge>` and replaces both whatever the visitor
+sends (an echo server in a sandbox, with forged headers, 2026-12-20). The
+edge's own address changes from one request to the next (152.233.29.3, .5),
+so keying on the last entry counted every request as a new visitor; the
+front door reads `X-Real-IP`.
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

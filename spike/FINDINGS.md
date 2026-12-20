@@ -774,6 +774,27 @@ closed binary like droidsim. The two patterns that carry over are here:
 start the app once before saving the image, and (dropped for cost) keep one
 booted ahead.
 
+## A phone on a GitHub runner
+
+Tried 2026-12-20 for COS-428, the first step of agents testing an app in
+someone's own pipeline (COS-427): the session image, built and run by
+`spike/runner/phone.sh` on a standard `ubuntu-latest` runner, with no front
+door and no Railway. It worked unchanged.
+
+| | GitHub runner | this machine |
+|---|---|---|
+| Machine | 4 cores (Xeon 6973P-C), 15.6 GB, Docker 29.4.2 | 24 cores, 62.7 GB, podman |
+| Image build | 78.9 s, nothing cached | 0.4 s, cached |
+| Container start to first screen | 10.5 s (the server answered at 8.0 s) | 1.9 s |
+| A look (`/views`) | 0.02 s | under 0.01 s |
+| A tap, settle included | 0.52 s | 0.5 s |
+| A screenshot | 0.04 s, 25 KB | the same |
+
+The whole job took 96 s, 79 of them the build, so a ready-made or cached
+image is what would make it quick (COS-429). Not a Phone's Touch test drew
+correctly on the runner's llvmpipe. Only a Compose app was tried there: the
+image is Debian trixie, whose Mesa crashes Flutter (see the survey).
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

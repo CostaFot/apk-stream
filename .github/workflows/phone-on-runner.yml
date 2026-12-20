@@ -3,18 +3,11 @@
 # starts it and prints the screen as text before and after a tap, with how
 # long each part took. The numbers go in the run's summary.
 #
-# By hand. A workflow that isn't on the default branch can't be started by
-# hand, so while it lives on its own branch a push there runs it too.
+# By hand: gh workflow run phone-on-runner.yml
 name: Phone on a runner
 
 on:
   workflow_dispatch:
-  push:
-    branches: [phone-on-runner]
-    paths:
-      - spike/runner/**
-      - session/**
-      - .github/workflows/phone-on-runner.yml
 
 permissions:
   contents: read

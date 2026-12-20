@@ -78,6 +78,11 @@ session ends.
     fonts, shaders) and `/app/prefetch.list` (`pagemap.py`) on the disk.
   - `survey/`: runs a batch of F-Droid APKs (`pick.py`) and records which
     start.
+  - `runner/phone.sh`: one phone with no front door and no Railway, on
+    whatever machine runs it (docker or podman): builds the session image
+    with Not a Phone, prints the screen as text before and after a tap, and
+    times each part. `.github/workflows/phone-on-runner.yml` runs it on a
+    GitHub runner, by hand.
   - `ctl.py` (control-socket client), `measure.py`, `encode.py`,
     `capture.py`, `container/` (no-GPU density tests): measuring.
   - `testapps/spin`: a test app with three modes by launch extra: GL (400

@@ -141,7 +141,7 @@ and the apksim pack (320 MB from Google) 15 s, the APK and session files
 `start.sh` to first frame took 7.2 s on a fresh checkpoint boot against
 ~2 s on the box where everything was installed: the disk comes up cold and
 the pack is read from it on first use. A checkpoint is the disk only, so the
-app cannot be saved already running.
+app cannot be saved already running. Now ~5 s in all: "A faster start" below.
 
 **Latency over a real network**, from this machine through Railway's edge
 (`x-railway-edge: lhr1`, London) to the sandbox in the Netherlands, measured
@@ -198,7 +198,8 @@ from this machine at about 9 Mbit/s; native libraries sit uncompressed in an
 APK, so gzip in transit halved it (52 s before). From a front door running
 on Railway it would be a copy inside one network. Reading the apksim pack
 into page cache while the APK travels took the app start from 7.2 s to
-under 6.3 s (which also covers two CLI calls).
+under 6.3 s (which also covers two CLI calls). That warm-up has since been
+replaced: "A faster start".
 
 It also runs as a Railway service (`frontdoor/Dockerfile`:
 Python and a pinned Railway CLI, 158 MB). A project token for the
@@ -613,6 +614,96 @@ sends (an echo server in a sandbox, with forged headers, 2026-12-20). The
 edge's own address changes from one request to the next (152.233.29.3, .5),
 so keying on the last entry counted every request as a new visitor; the
 front door reads `X-Real-IP`.
+
+## A faster start
+
+Tried 2026-12-20 on staging (COS-398). A visitor waited 10-11 s from asking
+for a phone to a phone that answers: ~3 s for the sandbox to boot and take
+an exec, then ~7 s for the app, nearly all of it reading a cold disk.
+
+**The disk.** A sandbox booted from the checkpoint reads its disk at ~100
+MB/s with one reader, whatever the block size, and at 400-550 MB/s with
+16-32 readers. It's waiting on each request, not short of bandwidth. The
+same 700 MB took 1.1 s on one box and 6.2 s on another, so every time below
+spreads.
+
+**What a start read.** On a fresh boot, start.sh to `/display` took 7.0-8.3
+s; on the same box again, with everything in the page cache, 2.9 s. After
+one cold start the page cache held 1.1 GB (`mincore` on every file):
+
+| What | Read | Why |
+|---|---|---|
+| WebView | 191 MB of webview.apk, and 186 MB written | droidsim unpacks libwebviewchromium.so into `~/.apksim/cache/webview` on its first start; no app had ever started in the checkpoint, so every phone did it again |
+| `python3` | 132 MB | on the sandbox's PATH it is a mise shim, a 216 MB binary, and start.sh and server.py ran through it |
+| Mesa (libLLVM, libgallium) | 133 MB | llvmpipe |
+| The Android CLI's JVM | 77 MB | `android` runs `~/.android/bin/android-cli`, which loads the JRE in `cli/bundles` in-process (libjvm, modules, main.jar) on every call |
+| The apksim pack | ~250 MB of 705 | framework.jar, libhwui, libart, ICU, fonts. The old warm-up read all 705 MB, the WebView too, one file at a time |
+
+**What changed.**
+
+- The checkpoint is saved after a phone has started in it
+  (`spike/railway/warm.sh`, run by refresh.sh and setup.sh): droidsim's
+  caches are on its disk (the unpacked WebView, a font map, Mesa's shaders,
+  the time zones; 183 MB). A start then reads 660-710 MB and nothing of the
+  WebView, and droidsim's own `since_start_ms` to first content went from
+  4.9 s to 3.3 s on a cold disk.
+- warm.sh then drops the page cache, sets every atime to 0, starts a phone
+  again, and lists the pages it read, in the order it first opened each
+  file (relatime stamps the first read): `/app/prefetch.list`, ~708 MB in
+  ~1,000 runs, with ffmpeg's libraries (it also encodes a second, as the
+  first viewer's ffmpeg does). The front door's first exec starts
+  `session/prefetch.py`, which reads the list 32 at a time: 1-3 s on a
+  fresh box (6.2 s once), mostly before the app needs it.
+- start.sh: no fixed `sleep 1` (it waits for Xvfb's socket), `/usr/bin/python3`
+  instead of the shim, the landscape profile written in the background.
+  server.py looks for the app's socket every 50 ms, not 500. In podman on
+  this machine a phone now answers 0.6 s after the container starts (2 s
+  before).
+- The front door makes three CLI calls in a row instead of six: create, the
+  first exec (the prefetch, which is also the wait for the boot), and one
+  exec that copies the APK in and starts the phone. Finding the URL runs
+  beside them. One CLI call from the front door takes ~0.6 s.
+
+**Times**, the notaphone sample (1.2 MB) through the staging front door, one
+phone at a time:
+
+| | Ready | First keyframe |
+|---|---|---|
+| Before | 10.2, 11.2 s | |
+| Now | 4.3-8.0 s, most 4.8-6.2 (8 starts) | 0.6-0.7 s after ready |
+
+The first keyframe is timed with a WebSocket client on this machine; the
+player's decode adds milliseconds. The first phone after a refresh took
+16.8 s once, maybe a newly saved checkpoint coming in slow; not seen again.
+
+**Routes that didn't make it.**
+
+- *A spare: a sandbox booted and prefetched ahead.* A phone that takes one
+  skips the boot and the cold disk: ready in 1.8-2.4 s (20 starts), first
+  keyframe 2.9-3.0 s. But it has to be a running sandbox, and one holds
+  ~1-1.6 GB (the OS and the page cache): ~$20-30 a month each at sandbox
+  rates, for nobody. Costa: not above a dollar a month. The code (a pool
+  in backends.py, `SPARE_PHONES`) is in commit 5dbcddd, reverted after it.
+- *A sleeping spare, or one with the app running.* A checkpoint, a fork and
+  sleep all keep only the disk, and a sleeping sandbox boots again when
+  woken: 2.7 s, onto a cold disk (prefetch 3.1 s). No faster than a new one.
+- *Booting from a registry image* (tried with a public one,
+  `eclipse-temurin:21-jdk`, through the API). Its disk is fast, 700-900
+  MB/s from one reader, but the sandbox takes ~5 s to take its first exec,
+  against 2.4-3.5 s from the checkpoint: more than the prefetch still
+  costs.
+- *Calling droidsim's engine without the CLI.* On a warm box the CLI's JVM
+  takes ~0.4 s before it starts `apksim_engine`, and 77 MB of the list are
+  its. Skipping it means writing droidsim's `launcher.conf` ourselves: tied
+  to the CLI's internals, for 0.4 s.
+
+**aglose/apksim**, another APK runner (Robolectric and its own runtime, not
+related to droidsim), has a Cloud Run playground that scales to zero and
+reaches a first frame in 4-8 s. Its speed is its own engine's: a pre-booted
+JVM and caches of what the last launch loaded, neither of which reaches a
+closed binary like droidsim. The two patterns that carry over are here:
+start the app once before saving the image, and (dropped for cost) keep one
+booted ahead.
 
 ## Not yet known
 

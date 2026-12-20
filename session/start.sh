@@ -41,7 +41,18 @@ as_app() {
     setpriv --reuid="$APP_USER" --regid="$APP_USER" --init-groups --no-new-privs \
     env -u STREAM_TOKEN HOME="/home/$APP_USER" PATH=/usr/local/bin:/usr/bin:/bin "$@"
 }
-apksim() { as_app android --no-metrics apksim -- "$@"; }
+# Every call to the Android CLI goes through cli. --no-metrics, because without
+# it the CLI sends usage metrics to Google, opted out or not, and no variable
+# turns that off. And the CLI looks for a newer version of itself once a day:
+# the image or checkpoint keeps the time of its last look, so a day after it
+# was made every phone would look again as it starts (a request to Google,
+# ~0.8 s, maybe a version we haven't tried). Writing now's time there skips
+# it, so the CLI changes only when the Dockerfile or setup.sh installs it.
+cli() {
+  as_app sh -c 'printf %s "$(date +%s)" > "$HOME/.android/cli/last_update_check"' 2>/dev/null
+  as_app android --no-metrics "$@"
+}
+apksim() { cli apksim -- "$@"; }
 
 # A line starting "apk-stream: " is for the front door, which shows it to the
 # player instead of waiting for a frame that won't come.
@@ -64,7 +75,7 @@ install_parts() {
     return 1
   fi
   # The front door names the base part base.apk.
-  pkg=$(as_app android --no-metrics analyze --analysis=basic --format=json /app/parts/base.apk |
+  pkg=$(cli analyze --analysis=basic --format=json /app/parts/base.apk |
     python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["basic"]["appInfo"]["packageName"])')
   [ -n "$pkg" ] || { echo "apk-stream: couldn't read the package name from base.apk" >&2; return 1; }
   echo "$pkg"

@@ -8,3 +8,5 @@ typed, a scroll position, a choice you made.
 
 Screenshots cost a lot of context: use look first and a screenshot only to
 confirm what look suggests.
+
+A test line for the QA comment (COS-432). Not to merge.

@@ -24,7 +24,6 @@ standard library: POST /mcp with JSON-RPC 2.0.
 """
 
 import base64
-import contextlib
 import hmac
 import json
 import os
@@ -45,6 +44,8 @@ UPLOAD_MINUTES = 15
 VERSIONS = ("2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05")
 UPLOADS: dict[str, dict] = {}   # one-time upload token -> {"id", "owner", "until"}
 LOCKS: dict[str, threading.Lock] = {}   # phone ID -> one call at a time
+CALLS: dict[str, int] = {}               # phone ID -> calls running or waiting
+COUNTING = threading.Lock()
 
 ABOUT = ("Android phones in the cloud: start one for an APK, read its screen as text, tap, type "
          "and swipe, and share a link where a person can watch. Start with start_phone, then look. "
@@ -133,6 +134,11 @@ class Refused(Exception):
     """A tool call that can't be done; the message goes back to the agent."""
 
 
+class NotOnScreen(Refused):
+    """A tap's label isn't on the screen. retryable: nothing was done yet."""
+    retryable = False
+
+
 # --- the HTTP side ---------------------------------------------------------
 
 def owner(handler):
@@ -206,16 +212,37 @@ def call(name, args, ctx):
             "logcat": logcat, "stop_phone": stop_phone}.get(name)
     if not tool:
         return text(f"There's no tool called {name}.", error=True)
-    # Agents send calls in parallel (Back and a tap on the screen it leads
-    # to); on one phone they would land in any order.
-    phone = str(args.get("phone") or "")
     try:
-        with LOCKS.setdefault(phone, threading.Lock()) if phone else contextlib.nullcontext():
-            return tool(args, ctx)
+        return one_at_a_time(tool, args, ctx)
     except Refused as e:
         return text(str(e), error=True)
     except (urllib.error.URLError, OSError, ValueError) as e:
         return text(f"The phone didn't answer: {e}", error=True)
+
+
+def one_at_a_time(tool, args, ctx):
+    """Agents send calls in parallel (Back, and a tap on the screen Back goes
+    to), which on one phone would interleave. They run one at a time, in the
+    order they arrive; and a tap whose label isn't there while another call
+    waits steps aside once, since it may be waiting for that call's screen."""
+    phone = str(args.get("phone") or "")
+    if not phone:
+        return tool(args, ctx)
+    lock = LOCKS.setdefault(phone, threading.Lock())
+    with COUNTING:
+        CALLS[phone] = CALLS.get(phone, 0) + 1
+    try:
+        for attempt in (1, 2):
+            with lock:
+                try:
+                    return tool(args, ctx)
+                except NotOnScreen as e:
+                    if attempt == 2 or not e.retryable or CALLS[phone] < 2:
+                        raise
+            time.sleep(0.3)                  # the other call takes the lock
+    finally:
+        with COUNTING:
+            CALLS[phone] -= 1
 
 
 def text(s, error=False):
@@ -429,7 +456,7 @@ def resolve(target, v):
             listed = "\n".join(f'{i["kind"]} "{i["label"][:80]}" @{i["x"]},{i["y"]}' for i in found[:8])
             raise Refused(f'"{t}" matches {len(found)} things; name one more exactly, or tap by '
                           f'"x,y":\n{listed}')
-    raise Refused(f'Nothing on the screen is labelled "{t}". Call look to see what is.')
+    raise NotOnScreen(f'Nothing on the screen is labelled "{t}". Call look to see what is.')
 
 
 def swipe_action(direction, v, at=None):
@@ -446,7 +473,15 @@ def swipe_action(direction, v, at=None):
 def run(s, todo):
     """Do a list of steps (the steps tool's shape), matching each tap against
     the screen as it is when its turn comes, and answer with what changed."""
-    v, pending = None, []
+    v, pending, acted = None, [], False
+
+    def find(target):
+        try:
+            return resolve(target, v or {"items": []})
+        except NotOnScreen as e:
+            e.retryable = not acted          # safe to start over: nothing done yet
+            raise
+
     for step in todo:
         kinds = [k for k in ("tap", "type", "key", "swipe", "back", "wait") if k in step]
         if len(kinds) != 1:
@@ -454,10 +489,13 @@ def run(s, todo):
         k = kinds[0]
         if k in ("tap", "swipe") and (k == "swipe" or not re.fullmatch(r"\(?\s*\d+\s*,\s*\d+\s*\)?",
                                                                           str(step[k]).strip())):
-            v = phone_act(s, pending) if pending else (v or views(s))
+            if pending:
+                v, acted = phone_act(s, pending), True
+            else:
+                v = v or views(s)
             pending = []
         if k == "tap":
-            x, y = resolve(step["tap"], v or {"items": []})
+            x, y = find(step["tap"])
             pending.append({"t": "tap", "x": x, "y": y})
         elif k == "type":
             pending.append({"t": "text", "s": str(step["type"])})
@@ -470,7 +508,7 @@ def run(s, todo):
         elif k == "swipe":
             if step["swipe"] not in ("up", "down", "left", "right"):
                 raise Refused(f"swipe is up, down, left or right, not {step['swipe']!r}.")
-            at = resolve(step["on"], v) if step.get("on") else None
+            at = find(step["on"]) if step.get("on") else None
             pending.append(swipe_action(step["swipe"], v, at))
     v = phone_act(s, pending) if pending else views(s)
     s.seen = time.time()

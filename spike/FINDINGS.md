@@ -837,7 +837,8 @@ session image, 8 minutes allowed:
 | The same, and "don't report before 7:00" | 7 min 17 s | 172 | $1.19 | The same two, three other oddities |
 | That prompt on a GitHub runner | 7 min 11 s | 168 | $1.07 | The same two, three oddities |
 
-**On a GitHub runner** (`qa-charter.yml`, run 50660563920): 9 min 8 s for
+**On a GitHub runner** (run 50660563920, a one-charter workflow since
+folded into `qa.yml`): 9 min 8 s for
 the whole job, 85 s of it the image build and 7 min 15 s the agent's step,
 Claude Code's install included. 192 tokens in, 16,808 out, 5.05 M read from
 the cache and 98 K written to it. The report is the run's artifact.
@@ -880,7 +881,7 @@ buys a second pass.
 
 ## Three agents, one comment
 
-COS-432, 2026-12-20. `qa-mob.yml` runs the three charters at once, a runner
+COS-432, 2026-12-20. A workflow (now `qa.yml`) runs the three charters at once, a runner
 and a phone each, and `qa/merge.py` makes one pull request comment of their
 reports (run 50662560263, on pull request 1, a test one):
 

@@ -7,8 +7,11 @@
 #   qa/test.sh path/to/my-charter.md
 #
 # The charter is a markdown file, or the name of one in qa/charters. The
-# agent gets prompt.md, then the charter. Settings, from the environment:
+# agent gets prompt.md, then INSTRUCTIONS if there is one, then the charter.
+# Settings, from the environment:
 #
+#   INSTRUCTIONS  a file about the app, from the people who built it: what it
+#             is, a test login, what to leave alone. Goes to every agent.
 #   PHONE_URL, PHONE_TOKEN  the phone (http://127.0.0.1:8080, no token)
 #   REPORT    where the report goes (report.json). What the agent printed is
 #             kept beside it as <REPORT>.agent.out, for when there is none.
@@ -38,6 +41,7 @@ here=$(cd "$(dirname "$0")" && pwd)
 charter=${1:?"Which charter? A file, or one of: $(cd "$here/charters" && ls | sed 's/\.md$//' | tr '\n' ' ')"}
 [ -f "$charter" ] || charter="$here/charters/$charter.md"
 [ -f "$charter" ] || { echo "No charter at $1 or $charter." >&2; exit 2; }
+[ -z "${INSTRUCTIONS:-}" ] || [ -f "$INSTRUCTIONS" ] || { echo "No instructions at $INSTRUCTIONS." >&2; exit 2; }
 name=$(basename "$charter" .md)
 
 REPORT=${REPORT:-report.json}
@@ -53,7 +57,8 @@ export QA_PROMPT="$work/prompt.md" QA_SCHEMA="$work/schema.json" QA_MCP="$work/m
   QA_REPORT="$work/report.json" QA_MODEL="${MODEL:-sonnet}" QA_BUDGET="${BUDGET:-5}" QA_MINUTES="$MINUTES"
 
 { sed "s/{minutes}/$MINUTES/g; s/{floor}/$(( MINUTES > 1 ? MINUTES - 1 : 0 ))/g" "$here/prompt.md"
-  cat "$charter"; } > "$QA_PROMPT"
+  [ -z "${INSTRUCTIONS:-}" ] || { printf '\n## About the app\n\n'; cat "$INSTRUCTIONS"; }
+  printf '\n## Your charter\n\n'; cat "$charter"; } > "$QA_PROMPT"
 python3 "$here/report.py" schema "$here/report.schema.json" > "$QA_SCHEMA"
 SERVER="$here/../mcp/phone_mcp.py" URL="${PHONE_URL:-http://127.0.0.1:8080}" TOKEN="${PHONE_TOKEN:-}" \
   python3 -c '

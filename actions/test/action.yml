@@ -19,6 +19,9 @@ inputs:
   charter:
     description: "A markdown file that says what to test, or one of ours by name: features, layouts, stability."
     required: true
+  instructions:
+    description: "A file about the app for the agent: what it is, a test login, what to leave alone."
+    default: ""
   phone-url:
     description: The phone's address.
     default: http://127.0.0.1:8080
@@ -58,6 +61,7 @@ runs:
       shell: bash
       env:
         CHARTER: ${{ inputs.charter }}
+        INSTRUCTIONS: ${{ inputs.instructions }}
         PHONE_URL: ${{ inputs.phone-url }}
         PHONE_TOKEN: ${{ inputs.phone-token }}
         REPORT: ${{ inputs.report }}

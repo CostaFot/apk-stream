@@ -96,9 +96,16 @@ session ends.
 - `actions/`: the three blocks as composite actions, plain shell, for a
   workflow here or in another repo: `phone` (builds the session image,
   starts a phone, gives it the APK), `test` (`test.sh`) and `report`
-  (`merge.py`, `comment.py`). `.github/workflows/qa-charter.yml` runs one
-  charter by hand on Not a Phone; `qa-mob.yml` runs the three at once, a
-  runner and a phone each, and comments on the pull request it is given.
+  (`merge.py`, `comment.py`).
+- `.github/workflows/qa.yml`: the three actions behind one `uses:` line, a
+  reusable workflow for any repo (COS-433): an APK (an artifact of the run,
+  or a file) and optionally an instructions file in, one agent per charter
+  on its own runner and phone, the pull request comment and the reports as
+  artifacts out. It checks its own repo out into `.apk-stream/` beside the
+  caller's, because a called workflow has no files on the runner.
+  `qa-sample.yml` calls it for Not a Phone on a pull request that changes
+  `sample/` or `frontdoor/samples/`, and by hand
+  (`gh workflow run qa-sample.yml -f charters='["stability"]'`).
 - `sample/`: Not a Phone, our sample app (Compose, release build). Sixteen
   hardware tests that show what the stream does and say what it can't (sound,
   two fingers, a camera); a test that can tell marks itself. The seventeenth,

@@ -1,0 +1,180 @@
+# Agents test an APK and say what they found on the pull request (COS-433):
+# one agent per charter, each on its own runner with its own phone, at the
+# same time, then one comment made of their reports. The three actions
+# (phone, test, report) behind one line, for any repo:
+#
+#   jobs:
+#     build:
+#       ...                              # your build, uploading the APK as an artifact
+#     qa:
+#       needs: build
+#       permissions: { contents: read, pull-requests: write }
+#       uses: CostaFot/apk-stream/.github/workflows/qa.yml@main
+#       with:
+#         apk-artifact: app
+#       secrets:
+#         ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+#
+# The secrets are the default agent's (Claude Code): one of the two, or none
+# with an `agent` of your own. Each agent's report is an artifact
+# (qa-report-<charter>), and so is the merged one (qa-report).
+#
+# On GitHub Enterprise Server, mirror this repo and set `tools` to where it
+# is: the server can't tell a called workflow which repo it came from.
+name: QA
+
+on:
+  workflow_call:
+    inputs:
+      apk:
+        description: "The APK: a path in apk-artifact when that is given (default: the one .apk in it), or else in your repo. A pattern that matches one file will do."
+        type: string
+        default: ""
+      apk-artifact:
+        description: "An artifact of this run that holds the APK. Empty: the APK is a file in your repo."
+        type: string
+        default: ""
+      instructions:
+        description: "A file in your repo about the app, for every agent: what it is, a test login, what to leave alone."
+        type: string
+        default: ""
+      charters:
+        description: "What to test, as a JSON list: one agent each. Ours by name (features, layouts, stability) or markdown files in your repo."
+        type: string
+        default: '["features", "layouts", "stability"]'
+      minutes:
+        description: How long each agent tests.
+        type: string
+        default: "3"
+      model:
+        description: The model, for the default agent.
+        type: string
+        default: sonnet
+      agent:
+        description: "A command to run as the agent instead of Claude Code (qa/test.sh says what it gets and must leave)."
+        type: string
+        default: ""
+      image:
+        description: "A session image to run instead of building one on the runner (about 85 s)."
+        type: string
+        default: ""
+      pr:
+        description: "The pull request to comment on. Empty: the one this run is for, if any."
+        type: string
+        default: ""
+      comment:
+        description: Write the comment. Without it there are only the artifacts and the run's summary.
+        type: boolean
+        default: true
+      tools:
+        description: "The repo with this workflow's actions and scripts (owner/name). Empty: where this file is."
+        type: string
+        default: ""
+      tools-ref:
+        description: "The commit, branch or tag of `tools`. Empty: this file's commit."
+        type: string
+        default: ""
+    secrets:
+      ANTHROPIC_API_KEY:
+        required: false
+      CLAUDE_CODE_OAUTH_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        charter: ${{ fromJSON(inputs.charters) }}
+    steps:
+      - uses: actions/checkout@v7
+      # The actions and scripts, beside the caller's repo: a called workflow
+      # has no files of its own on the runner.
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.tools || job.workflow_repository || 'CostaFot/apk-stream' }}
+          ref: ${{ inputs.tools-ref || job.workflow_sha || 'main' }}
+          path: .apk-stream
+      - uses: actions/download-artifact@v8
+        if: inputs.apk-artifact != ''
+        with:
+          name: ${{ inputs.apk-artifact }}
+          path: ${{ runner.temp }}/qa-apk
+      - name: Find the APK and name the report
+        id: find
+        env:
+          APK: ${{ inputs.apk }}
+          ARTIFACT: ${{ inputs.apk-artifact }}
+          CHARTER: ${{ matrix.charter }}
+        run: |
+          shopt -s nullglob globstar
+          if [ -n "$ARTIFACT" ]; then cd "$RUNNER_TEMP/qa-apk"; APK=${APK:-**/*.apk}; fi
+          [ -n "$APK" ] || { echo "::error::Give apk (a file in your repo) or apk-artifact."; exit 1; }
+          # shellcheck disable=SC2206  # a pattern, to be expanded
+          found=( $APK )
+          [ ${#found[@]} = 1 ] || { echo "::error::$APK matches ${#found[@]} files, not one."; exit 1; }
+          echo "apk=$(realpath "${found[0]}")" >> "$GITHUB_OUTPUT"
+          echo "name=$(basename "$CHARTER" .md | tr -c 'A-Za-z0-9._\n-' '-')" >> "$GITHUB_OUTPUT"
+      - uses: ./.apk-stream/actions/phone
+        id: phone
+        with:
+          apk: ${{ steps.find.outputs.apk }}
+          image: ${{ inputs.image }}
+      - uses: ./.apk-stream/actions/test
+        with:
+          charter: ${{ matrix.charter }}
+          instructions: ${{ inputs.instructions }}
+          phone-url: ${{ steps.phone.outputs.url }}
+          phone-token: ${{ steps.phone.outputs.token }}
+          report: ${{ runner.temp }}/report.json
+          minutes: ${{ inputs.minutes }}
+          model: ${{ inputs.model }}
+          agent: ${{ inputs.agent }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: The phone's log
+        if: failure()
+        run: docker logs --tail 80 phone
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: qa-report-${{ steps.find.outputs.name }}
+          path: |
+            ${{ runner.temp }}/report.json
+            ${{ runner.temp }}/report.json.agent.out
+          if-no-files-found: ignore
+
+  report:
+    needs: test
+    # Whatever reports there are, when an agent failed too.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          repository: ${{ inputs.tools || job.workflow_repository || 'CostaFot/apk-stream' }}
+          ref: ${{ inputs.tools-ref || job.workflow_sha || 'main' }}
+          path: .apk-stream
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: qa-report-*
+          path: ${{ runner.temp }}/reports
+      - uses: ./.apk-stream/actions/report
+        with:
+          reports: ${{ runner.temp }}/reports
+          pr: ${{ inputs.comment && (inputs.pr || github.event.pull_request.number) || '' }}
+          merged: ${{ runner.temp }}/merged.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: qa-report
+          path: ${{ runner.temp }}/merged.json

@@ -1,0 +1,50 @@
+# The QA workflow shown on this repo (COS-433): a pull request that changes
+# Not a Phone gets three agents testing its APK and one comment with what
+# they found. The APK is the one `sample/build.sh` builds and the pull
+# request commits. qa.yml is the workflow itself, for any repo.
+#
+# By hand, for one charter or a pull request of your choice:
+#   gh workflow run qa-sample.yml -f charters='["stability"]' -f pr=12
+name: QA on Not a Phone
+
+on:
+  pull_request:
+    paths:
+      - sample/**
+      - frontdoor/samples/**
+  workflow_dispatch:
+    inputs:
+      charters:
+        description: What to test, as a JSON list (qa/charters)
+        default: '["features", "layouts", "stability"]'
+      pr:
+        description: "A pull request to comment on. Empty: no comment."
+        default: ""
+      minutes:
+        description: How long each agent tests
+        default: "3"
+      agent:
+        description: "A command to run as the agent instead of Claude Code. Empty: Claude Code."
+        default: ""
+
+concurrency:
+  group: qa-sample-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+jobs:
+  qa:
+    # A fork's pull request gets no secrets, so no agent.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    permissions:
+      contents: read
+      pull-requests: write
+    uses: ./.github/workflows/qa.yml
+    with:
+      apk: frontdoor/samples/notaphone.apk
+      charters: ${{ inputs.charters || '["features", "layouts", "stability"]' }}
+      pr: ${{ inputs.pr }}
+      minutes: ${{ inputs.minutes || '3' }}
+      agent: ${{ inputs.agent }}
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+      CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}

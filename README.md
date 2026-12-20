@@ -83,6 +83,39 @@ it a tablet or a foldable, take screenshots and read logcat. Every device it
 starts has a watch link: the same page you get, so you can watch it work and
 take over. Without a key, it gets the sample, with no internet.
 
+## QA on a pull request
+
+Three agents test your APK at the same time, a device each, and leave one comment on
+the pull request: every bug with its steps, the log lines, and which agents saw it.
+
+```yaml
+jobs:
+  qa:
+    needs: build   # your job, which uploads the APK as an artifact
+    permissions: { contents: read, pull-requests: write }
+    uses: CostaFot/apk-stream/.github/workflows/qa.yml@main
+    with:
+      apk-artifact: app
+    secrets:
+      ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+```
+
+About five minutes and a dollar a run. The devices run on your runners, nothing goes
+through this site. The secret is the agent's: an Anthropic API key, or
+`CLAUDE_CODE_OAUTH_TOKEN` from `claude setup-token`.
+
+Or take only the parts:
+
+| | |
+|---|---|
+| Your own tests | `charters:` takes markdown files from your repo, one agent each. `instructions:` is a file about the app for all of them: a test login, what to leave alone. |
+| Your own agent | `agent:` is the command that runs it. Claude Code unless you say otherwise; [qa/test.sh](qa/test.sh) says what another one gets. |
+| The three actions | [actions/phone](actions/phone/action.yml) starts a device on the runner with your APK, [actions/test](actions/test/action.yml) runs one agent, [actions/report](actions/report/action.yml) writes the comment. Plain shell. |
+| No GitHub | `session/` is the device as a container, [mcp/phone_mcp.py](mcp/phone_mcp.py) is the agent's tools for it, and `qa/test.sh` runs one agent and writes `report.json`. |
+
+The reports are artifacts of the run too, each agent's and the merged one, for filing
+somewhere else.
+
 ## How it works
 
 <!-- shot: drawn in HTML in the front page's colours, rendered in headless Chrome at 2x -->

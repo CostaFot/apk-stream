@@ -913,6 +913,39 @@ entry keeps every agent's own title.
 covered); the real run after it rewrote the same comment, found again by a
 marker on its first line.
 
+## QA from one line
+
+COS-433, 2026-12-20. `qa.yml` is the three actions as a reusable workflow,
+and `qa-sample.yml` calls it for Not a Phone.
+
+**On this repo.** A pull request that touched `sample/` (pull request 2, a
+test one) got its comment with nobody doing anything, 4 min 43 s after it
+opened: three agents, nine bugs after merging (run 50663754785).
+
+**From another repo.** A private scratch repo (`apk-stream-scratch`) calls
+`CostaFot/apk-stream/.github/workflows/qa.yml@main` with an app that isn't
+ours: a build job fetches Privacy Friendly Notes from F-Droid and uploads it
+as an artifact, one charter is ours and one is a file of its own, and there
+is an instructions file. With a stub agent (the scratch repo has no model
+credential) every job passed: run 50663880243 there. The same app, charter
+and instructions with a real agent on this machine: 2 min 3 s, 53 turns,
+$0.21. It made a text note and a checklist, edited, deleted and restored
+them, and reported three low-confidence oddities (the drawer's "Default 0/2"
+count, "Convert to checklist" doing nothing it could see, swipe-to-delete
+asking in one direction only). A Views app, where Not a Phone is Compose.
+
+**A called workflow has no files.** On the runner there is only the
+caller's repo, so `qa.yml` checks its own repo out beside it
+(`.apk-stream/`) and uses the actions from there. `job.workflow_repository`
+and `job.workflow_sha` say which repo and commit that is; they came out
+right for a local call and from the scratch repo. GitHub Enterprise Server
+doesn't have them (its docs say so), so there `tools` names the mirror.
+
+**What it still fetches at run time**, for the Enterprise case: Debian
+packages and Google's Android CLI while the image builds (not with `image:`,
+an image of one's own), Claude Code from npm when the runner has none, and
+GitHub's checkout and artifact actions. Not tried on an Enterprise server.
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

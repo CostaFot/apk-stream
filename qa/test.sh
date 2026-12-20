@@ -12,7 +12,7 @@
 #   PHONE_URL, PHONE_TOKEN  the phone (http://127.0.0.1:8080, no token)
 #   REPORT    where the report goes (report.json). What the agent printed is
 #             kept beside it as <REPORT>.agent.out, for when there is none.
-#   MINUTES   how long the agent tests (8). Its tools tell it the time used;
+#   MINUTES   how long the agent tests (3). Its tools tell it the time used;
 #             it is stopped 4 minutes past this.
 #   MODEL     for the default agent (sonnet)
 #   BUDGET    for the default agent, in dollars (5)
@@ -42,7 +42,7 @@ name=$(basename "$charter" .md)
 
 REPORT=${REPORT:-report.json}
 case $REPORT in /*) ;; *) REPORT="$PWD/$REPORT" ;; esac
-MINUTES=${MINUTES:-8}
+MINUTES=${MINUTES:-3}
 AGENT=${AGENT:-'claude -p "$(cat "$QA_PROMPT")" --model "$QA_MODEL" --tools "" --strict-mcp-config --mcp-config "$QA_MCP" --allowedTools mcp__phone --output-format json --json-schema "$(cat "$QA_SCHEMA")" --max-budget-usd "$QA_BUDGET"'}
 
 # An empty folder: the agent is a tester, and a repo's CLAUDE.md or AGENTS.md

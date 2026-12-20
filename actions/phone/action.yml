@@ -1,0 +1,65 @@
+# A phone on this runner, with the app on it: builds the session image (no
+# app in it, the same for any app), starts a phone and gives it the APK
+# (PUT /apk). Plain shell; needs Docker. The build is about 85 s on a hosted
+# runner with nothing cached; `image` runs one you built and keep in a
+# registry of your own instead (none is published: the Android CLI's licence
+# forbids redistributing it).
+#
+#   - uses: CostaFot/apk-stream/actions/phone@main
+#     id: phone
+#     with:
+#       apk: app/build/outputs/apk/debug/app-debug.apk
+name: A phone on the runner
+description: Starts an apk-stream phone on the runner and puts an APK on it.
+
+inputs:
+  apk:
+    description: "The APK to run (x86_64 libraries if it has native ones). Empty: the phone starts with no app and waits for a PUT /apk."
+    default: ""
+  image:
+    description: "A session image to run instead of building one."
+    default: ""
+  port:
+    description: The port on the runner the phone listens on.
+    default: "8080"
+  token:
+    description: The phone's token. Only this runner can reach the phone.
+    default: ${{ github.run_id }}-${{ github.run_attempt }}
+
+outputs:
+  url:
+    description: The phone's address.
+    value: http://127.0.0.1:${{ inputs.port }}
+  token:
+    description: The phone's token.
+    value: ${{ inputs.token }}
+
+runs:
+  using: composite
+  steps:
+    - name: Build the phone's image
+      if: inputs.image == ''
+      shell: bash
+      run: |
+        # From a copy with no app.apk: one left beside the Dockerfile would go into the image.
+        ctx=$(mktemp -d)
+        cp -r "$GITHUB_ACTION_PATH/../../session/." "$ctx/"
+        rm -f "$ctx/app.apk"
+        docker build -q -t apk-stream-session "$ctx"
+    - name: Start the phone
+      shell: bash
+      env:
+        IMAGE: ${{ inputs.image || 'apk-stream-session' }}
+        PORT: ${{ inputs.port }}
+        TOKEN: ${{ inputs.token }}
+      run: |
+        docker run -d --name phone -p "127.0.0.1:$PORT:8080" -e STREAM_TOKEN="$TOKEN" "$IMAGE"
+        curl -fsS -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors "http://127.0.0.1:$PORT/health"
+    - name: Give it the APK
+      if: inputs.apk != ''
+      shell: bash
+      env:
+        APK: ${{ inputs.apk }}
+        PORT: ${{ inputs.port }}
+        TOKEN: ${{ inputs.token }}
+      run: curl -fsS -T "$APK" "http://127.0.0.1:$PORT/apk?t=$TOKEN"

@@ -30,7 +30,7 @@ inputs:
     default: report.json
   minutes:
     description: How long the agent tests.
-    default: "8"
+    default: "3"
   model:
     description: The model, for the default agent.
     default: sonnet

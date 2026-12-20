@@ -1,0 +1,64 @@
+# Several agents' reports as one comment on the pull request (COS-432): merges
+# the report.json files of a run, lists a bug that several agents reported
+# once (qa/merge.py says how it decides), and writes one comment, updated in
+# place on a re-run. The merged report is a file too, for a step of your own
+# that files it somewhere else. Plain shell and python3; the job needs
+# `pull-requests: write` for the comment.
+#
+#   - uses: actions/download-artifact@v8
+#     with: { pattern: report-*, path: reports }
+#   - uses: CostaFot/apk-stream/actions/report@main
+#     with:
+#       reports: reports
+name: Report what the agents found
+description: Merges the agents' report.json files and writes one comment on the pull request.
+
+inputs:
+  reports:
+    description: A folder searched for report.json files (a run's downloaded artifacts), or the files themselves, separated by spaces.
+    default: reports
+  pr:
+    description: "The pull request's number. Empty: no comment, only the merged report and the run's summary."
+    default: ${{ github.event.pull_request.number }}
+  merged:
+    description: Where the merged report goes.
+    default: merged.json
+  token:
+    description: A token that may comment on the pull request.
+    default: ${{ github.token }}
+
+outputs:
+  merged:
+    description: The merged report's path.
+    value: ${{ steps.merge.outputs.merged }}
+  comment:
+    description: The comment's address, when there is one.
+    value: ${{ steps.comment.outputs.url }}
+
+runs:
+  using: composite
+  steps:
+    - name: Merge
+      id: merge
+      shell: bash
+      env:
+        REPORTS: ${{ inputs.reports }}
+        MERGED: ${{ inputs.merged }}
+        LINK: "[The run](${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}) has each agent's report."
+      run: |
+        # shellcheck disable=SC2086  # several files, separated by spaces
+        python3 "$GITHUB_ACTION_PATH/../../qa/merge.py" $REPORTS --out "$MERGED" \
+          --comment "$RUNNER_TEMP/qa-comment.md" --link "$LINK"
+        cat "$RUNNER_TEMP/qa-comment.md" >> "$GITHUB_STEP_SUMMARY"
+        echo "merged=$MERGED" >> "$GITHUB_OUTPUT"
+    - name: Comment
+      id: comment
+      if: inputs.pr != ''
+      shell: bash
+      env:
+        PR: ${{ inputs.pr }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+      run: |
+        url=$(python3 "$GITHUB_ACTION_PATH/../../qa/comment.py" "$PR" "$RUNNER_TEMP/qa-comment.md")
+        echo "$url"
+        echo "url=$url" >> "$GITHUB_OUTPUT"

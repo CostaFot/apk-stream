@@ -1,6 +1,6 @@
 # One agent tests Not a Phone on one charter, on a GitHub runner, and its
-# report is the run's artifact (COS-431): the phone as in phone-on-runner.yml
-# (built with no app, given the APK afterwards), then actions/test. The run's
+# report is the run's artifact (COS-431): actions/phone (the image built with
+# no app, a phone started and given the APK), then actions/test. The run's
 # summary has the report's bugs and the agent's time and cost.
 #
 # The model's credential is a repo secret, one of ANTHROPIC_API_KEY or
@@ -19,7 +19,7 @@ on:
         default: stability
       minutes:
         description: How long the agent tests
-        default: "8"
+        default: "3"
       model:
         default: sonnet
       agent:
@@ -33,26 +33,18 @@ jobs:
   test:
     runs-on: ubuntu-latest
     timeout-minutes: 30
-    env:
-      PHONE_URL: http://127.0.0.1:8080
-      # Only this runner can reach the phone; the token is here to be used.
-      PHONE_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
     steps:
       - uses: actions/checkout@v7
-      - name: Build the phone's image, with no app in it
-        run: docker build -q -t apk-stream-session session/
-      - name: Start a phone
-        run: docker run -d --name phone -p 127.0.0.1:8080:8080 -e STREAM_TOKEN="$PHONE_TOKEN" apk-stream-session
       # Where a real workflow builds its app.
-      - name: Give it the APK
-        run: |
-          curl -fsS -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors "$PHONE_URL/health"
-          curl -fsS -T frontdoor/samples/notaphone.apk "$PHONE_URL/apk?t=$PHONE_TOKEN"
+      - uses: ./actions/phone
+        id: phone
+        with:
+          apk: frontdoor/samples/notaphone.apk
       - uses: ./actions/test
         with:
           charter: ${{ inputs.charter }}
-          phone-url: ${{ env.PHONE_URL }}
-          phone-token: ${{ env.PHONE_TOKEN }}
+          phone-url: ${{ steps.phone.outputs.url }}
+          phone-token: ${{ steps.phone.outputs.token }}
           report: ${{ runner.temp }}/report.json
           minutes: ${{ inputs.minutes }}
           model: ${{ inputs.model }}

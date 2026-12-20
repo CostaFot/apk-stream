@@ -1,0 +1,92 @@
+# Three agents test Not a Phone at the same time, each on its own runner and
+# phone with its own charter, and their reports become one comment on a pull
+# request (COS-432): actions/phone and actions/test once per charter, then
+# actions/report. A re-run updates the comment.
+#
+# The model's credential is a repo secret, one of ANTHROPIC_API_KEY or
+# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
+#
+# By hand: gh workflow run qa-mob.yml -f pr=12
+name: Three agents, one comment
+
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: "The pull request to comment on. Empty: no comment, only the merged report and the summary."
+        default: ""
+      minutes:
+        description: How long each agent tests
+        default: "3"
+      model:
+        default: sonnet
+      agent:
+        description: "A command to run as the agent instead of Claude Code (qa/test.sh says what it gets). Empty: Claude Code."
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        charter: [features, layouts, stability]
+    steps:
+      - uses: actions/checkout@v7
+      # Where a real workflow builds its app.
+      - uses: ./actions/phone
+        id: phone
+        with:
+          apk: frontdoor/samples/notaphone.apk
+      - uses: ./actions/test
+        with:
+          charter: ${{ matrix.charter }}
+          phone-url: ${{ steps.phone.outputs.url }}
+          phone-token: ${{ steps.phone.outputs.token }}
+          report: ${{ runner.temp }}/report.json
+          minutes: ${{ inputs.minutes }}
+          model: ${{ inputs.model }}
+          agent: ${{ inputs.agent }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: The phone's log
+        if: failure()
+        run: docker logs --tail 80 phone
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ matrix.charter }}
+          path: |
+            ${{ runner.temp }}/report.json
+            ${{ runner.temp }}/report.json.agent.out
+          if-no-files-found: ignore
+
+  report:
+    needs: test
+    # Whatever reports there are, when an agent failed too.
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: report-*
+          path: ${{ runner.temp }}/reports
+      - uses: ./actions/report
+        with:
+          reports: ${{ runner.temp }}/reports
+          pr: ${{ inputs.pr }}
+          merged: ${{ runner.temp }}/merged.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: report
+          path: ${{ runner.temp }}/merged.json

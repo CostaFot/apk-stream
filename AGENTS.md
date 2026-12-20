@@ -106,7 +106,7 @@ session ends.
   `qa-sample.yml` calls it for Not a Phone on a pull request that changes
   `sample/` or `frontdoor/samples/`, and by hand
   (`gh workflow run qa-sample.yml -f charters='["stability"]'`).
-  `CostaFot/apk-stream-scratch` (private) is the same workflow used from
+  `CostaFot/apk-stream-scratch` is the same workflow used from
   another repo, on an app that isn't ours (Privacy Friendly Notes, as a build
   artifact, with a charter and an instructions file of its own). Costa keeps
   it as the example: don't delete it.

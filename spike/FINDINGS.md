@@ -522,6 +522,17 @@ the sandbox's boot included; after that a look took ~0.4 s and an action
 its app answers, which can be before it has drawn anything, so a first look
 that finds an empty screen waits up to 5 s for it to fill.
 
+**Claude Code as the agent.** A separate `claude -p` session on Sonnet, with
+only the staging endpoint (`--mcp-config`) and `curl`, was told to run Not a
+Phone and pass Type and Scroll. It found the tools, uploaded with the
+command start_phone gave, used `type` with `into` and `enter`, flung the
+list with one `steps` call of eight swipes, read the counts (2 PASS) and
+stopped the phone: 9 apk-stream calls, 60 s, $0.24, most of it Claude
+Code's own context. It sent Back and a tap on the screen Back leads to as
+two parallel calls, which can arrive in either order; calls on one phone now
+run one at a time, and a tap whose label isn't there yet, while another call
+waits, lets that call go first and tries again.
+
 **Seen on the way.** Right after an install the socket answers before the
 app's main thread can, and `dump-views` says `no main looper (not an app
 process)` for a moment; `/views` retries. Every request on the socket puts

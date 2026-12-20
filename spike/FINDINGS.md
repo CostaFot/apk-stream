@@ -539,6 +539,51 @@ process)` for a moment; `/views` retries. Every request on the socket puts
 an `I droidsim-ctl: request: ...` line in logcat, a dozen per action, so
 `/logcat` leaves that tag out (`droidsim-ctl:S`).
 
+## A ceiling on what one phone costs
+
+Tried 2026-12-20 in staging sandboxes (COS-414), before opening the front
+door to anyone. The daily budget counts phone-hours, not dollars, and an
+uploaded app could use the sandbox's whole 8 vCPU and 8 GB and send without
+limit at $0.05/GB. Until then everything in the sandbox ran as root, so no
+cap set inside it would have held.
+
+**What the sandbox kernel offers.** cgroup v2 with cpu, cpuset, memory, io and
+pids controllers, and nftables, but no traffic control at all (`tc qdisc`:
+"Operation not supported", no `NET_SCH_*` in `/proc/config.gz`) and no nft
+`limit` or `quota` ("No such file or directory" on load). Counters and
+`meta skuid` work. Railway keeps a table of its own, `railway_idle`, which
+counts what leaves eth0 to tell when a sandbox is idle. DNS is `fd12::10`;
+the private network is `fd12::/16`.
+
+**How it is held** (`session/limits.sh`, run as root before `start.sh`): the
+app runs as the user `phone` with `setpriv --no-new-privs`, in the cgroup
+`/sys/fs/cgroup/app`; Xvfb, server.py and ffmpeg stay root and outside it.
+The Android CLI's `~/.android` (~1 GB) moves to the user's home in the
+checkpoint (`limits.sh prepare`, 0.2 s), and a copy of the launcher goes in
+`/usr/local/bin`.
+
+| Tried as `phone` | What happened |
+|---|---|
+| 8 busy processes for 6 s | 12.18 s of CPU: 200%, the 2 vCPU cap |
+| 5 GB of memory | killed at 3072 MB; the app's group goes with it and start.sh's loop starts the app again |
+| `nft flush ruleset`, writing the cgroup's `cpu.max`, moving to another cgroup, `sudo` | refused |
+| reading server.py's environment (the stream token) | refused; the app doesn't get the token either |
+| 169.254.169.254, 10.0.0.1, `fd12::10:80`, port 25 | refused at once; DNS and HTTPS out work |
+| UDP flood, 4 threads, 60 s | 37 MB through: the 20 MB start, ~3 MB before the first look, ~14 MB at a reopen, then held |
+
+Sending is held by a loop that reads the app's counter five times a second
+and drops its packets while it is past 20 MB plus 125 kB/s (1 Mbit/s) since
+the start; it reopens once the allowance catches up. One thread sends ~40
+MB/s from a sandbox, so what slips past between two looks is a few MB to
+~15 MB. A 10-minute phone sends at most about 110 MB (half a cent). Checked
+once a second, the first try let 42 MB out before it shut. The loop costs
+0.3% of a vCPU.
+
+The worst a phone can then cost an hour: ~2.5 vCPU (the app's 2 and the
+stream's encoder) $0.14, ~4 GB with cache $0.11, the app's 1 Mbit/s $0.02
+and the stream's 2 Mbit/s cap $0.05: about $0.32. A phone still started in
+10 s (one APK) and 15 s (a split set) on staging, as before.
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

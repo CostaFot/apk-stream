@@ -823,6 +823,50 @@ APK: AndroidManifest.xml is empty or truncated") in 1.8 s, and the phone
 waits for another. A phone that started with its app, as every front door
 phone does, refuses the upload (409).
 
+## One agent, one charter
+
+COS-431, 2026-12-20. `qa/test.sh` gives one agent (Claude Code on Sonnet,
+with only the phone's tools) a charter and a phone and writes `report.json`.
+Tried on this machine with the stability charter, Not a Phone in the local
+session image, 8 minutes allowed:
+
+| | Time used | Tool calls | Cost | What it reported |
+|---|---|---|---|---|
+| The first run's prompt (COS-427), three agents | 1 to 3 min | not counted | $0.11 to $0.33 | Throw's crash, called deliberate; real oddities under "not bugs" |
+| A clock on every tool answer, "use all of it" | 2 min 36 s | 46 | $0.31 | Throw and Freeze with their traces, three oddities as bugs |
+| The same, and "don't report before 7:00" | 7 min 17 s | 172 | $1.19 | The same two, three other oddities |
+
+**An agent has no clock.** Told it has 8 minutes, it stops when it feels
+done. So `mcp/phone_mcp.py` ends every answer with the time used
+(`PHONE_MINUTES`). That alone wasn't enough: the agent read "2:19 of 8:00
+used", wrote "the rest is covered" and reported, with two screens unopened
+and listed as not covered. A floor in the prompt ("don't write the report
+before the clock says 7:00", and nothing in not_covered because you chose to
+stop) was: it reported at 7:00 on the clock, and what it left out it couldn't
+do (two fingers, a camera).
+
+**Time is what costs.** Nearly all the tokens are the conversation read back
+from the cache on each turn (5.4 M of them in the long run), and the cost
+followed the turns: 3.8 times as many, 3.8 times the money, about $0.007 a
+turn in both. The extra five minutes bought a second pass (each crash pressed twice,
+resize and dark mode in the middle of things) and one new low-confidence
+finding, and lost one the short run had. On an app this small the short run
+is the better buy; `MINUTES` is the dial.
+
+**Crashes and doubts.** The prompt says a crash or ANR is always a bug with
+its trace quoted, even when the app says it's on purpose, and that an oddity
+is a bug with a confidence, not something to drop. Both runs then reported
+Throw (`NumberFormatException: For input string: "seventeen"` at
+`Integer.parseInt`) and Freeze (`ANR in dev.apkstream.notaphone`, at
+`SystemClock.sleep`), each marked as announced by the app, and filed their
+doubts as low or medium: Touch's progress lost on rotate, Motion's count
+stuck at 14, the Type test passing without Enter.
+
+**Where it runs.** In an empty folder, so the agent doesn't read a repo's
+CLAUDE.md (ours describes the Crash test). `--json-schema` makes Claude Code
+answer in the report's schema; `report.py` checks it again, for agents that
+aren't Claude Code.
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

@@ -1,0 +1,59 @@
+{
+  "type": "object",
+  "required": ["summary", "covered", "bugs", "not_bugs"],
+  "properties": {
+    "summary": {"type": "string"},
+    "covered": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Screens or features actually exercised"
+    },
+    "not_covered": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "What the charter asked for that wasn't reached, and why"
+    },
+    "bugs": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "required": ["title", "severity", "steps", "expected", "actual", "evidence", "confidence"],
+        "properties": {
+          "title": {"type": "string"},
+          "severity": {"type": "string", "enum": ["crash", "major", "minor", "cosmetic"]},
+          "steps": {"type": "array", "items": {"type": "string"}},
+          "expected": {"type": "string"},
+          "actual": {"type": "string"},
+          "evidence": {"type": "string", "description": "Log lines or screen text, quoted"},
+          "screen_size": {"type": "string"},
+          "confidence": {"type": "string", "enum": ["high", "medium", "low"]}
+        }
+      }
+    },
+    "not_bugs": {
+      "type": "array",
+      "items": {"type": "string"},
+      "description": "Limits of the phone (no sound, no camera, no Play Services, one finger) and what the app says about them"
+    },
+    "run": {
+      "type": "object",
+      "description": "Added by test.sh, not the agent: which charter, and what the run took",
+      "properties": {
+        "charter": {"type": "string"},
+        "seconds": {"type": "number"},
+        "turns": {"type": "integer"},
+        "cost_usd": {"type": "number"},
+        "model": {"type": "string"},
+        "tokens": {
+          "type": "object",
+          "properties": {
+            "input": {"type": "integer"},
+            "output": {"type": "integer"},
+            "cache_read": {"type": "integer"},
+            "cache_write": {"type": "integer"}
+          }
+        }
+      }
+    }
+  }
+}

@@ -1,0 +1,73 @@
+# One agent tests Not a Phone on one charter, on a GitHub runner, and its
+# report is the run's artifact (COS-431): the phone as in phone-on-runner.yml
+# (built with no app, given the APK afterwards), then actions/test. The run's
+# summary has the report's bugs and the agent's time and cost.
+#
+# The model's credential is a repo secret, one of ANTHROPIC_API_KEY or
+# CLAUDE_CODE_OAUTH_TOKEN (from `claude setup-token`).
+#
+# By hand: gh workflow run qa-charter.yml -f charter=stability
+name: One agent, one charter
+
+on:
+  workflow_dispatch:
+    inputs:
+      charter:
+        description: What to test (qa/charters)
+        type: choice
+        options: [stability, features, layouts]
+        default: stability
+      minutes:
+        description: How long the agent tests
+        default: "8"
+      model:
+        default: sonnet
+      agent:
+        description: "A command to run as the agent instead of Claude Code (qa/test.sh says what it gets). Empty: Claude Code."
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PHONE_URL: http://127.0.0.1:8080
+      # Only this runner can reach the phone; the token is here to be used.
+      PHONE_TOKEN: ${{ github.run_id }}-${{ github.run_attempt }}
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build the phone's image, with no app in it
+        run: docker build -q -t apk-stream-session session/
+      - name: Start a phone
+        run: docker run -d --name phone -p 127.0.0.1:8080:8080 -e STREAM_TOKEN="$PHONE_TOKEN" apk-stream-session
+      # Where a real workflow builds its app.
+      - name: Give it the APK
+        run: |
+          curl -fsS -o /dev/null --retry 60 --retry-delay 1 --retry-all-errors "$PHONE_URL/health"
+          curl -fsS -T frontdoor/samples/notaphone.apk "$PHONE_URL/apk?t=$PHONE_TOKEN"
+      - uses: ./actions/test
+        with:
+          charter: ${{ inputs.charter }}
+          phone-url: ${{ env.PHONE_URL }}
+          phone-token: ${{ env.PHONE_TOKEN }}
+          report: ${{ runner.temp }}/report.json
+          minutes: ${{ inputs.minutes }}
+          model: ${{ inputs.model }}
+          agent: ${{ inputs.agent }}
+        env:
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+      - name: The phone's log
+        if: failure()
+        run: docker logs --tail 80 phone
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: report-${{ inputs.charter }}
+          path: |
+            ${{ runner.temp }}/report.json
+            ${{ runner.temp }}/report.json.agent.out
+          if-no-files-found: ignore

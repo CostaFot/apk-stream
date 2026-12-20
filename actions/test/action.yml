@@ -1,0 +1,70 @@
+# One agent tests the app on one phone to one charter and writes a report
+# (COS-431). Plain shell around qa/test.sh, which says what each setting does
+# and what a replacement agent command gets and must leave.
+#
+# The phone is already running with its app: the session image as a
+# container on the runner, given the APK with PUT /apk. The model's
+# credential comes from the step's env, never an input:
+#
+#   - uses: CostaFot/apk-stream/actions/test@main
+#     with:
+#       charter: stability
+#       phone-token: ${{ env.PHONE_TOKEN }}
+#     env:
+#       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+name: Test an app on a phone
+description: One agent tests the app on an apk-stream phone to one charter and writes report.json.
+
+inputs:
+  charter:
+    description: "A markdown file that says what to test, or one of ours by name: features, layouts, stability."
+    required: true
+  phone-url:
+    description: The phone's address.
+    default: http://127.0.0.1:8080
+  phone-token:
+    description: The phone's STREAM_TOKEN.
+    default: ""
+  report:
+    description: Where the report goes. What the agent printed is kept beside it, as <report>.agent.out.
+    default: report.json
+  minutes:
+    description: How long the agent tests.
+    default: "8"
+  model:
+    description: The model, for the default agent.
+    default: sonnet
+  budget:
+    description: The most the default agent may spend, in dollars.
+    default: "5"
+  agent:
+    description: "The command that is the agent, instead of Claude Code: see qa/test.sh for what it gets (QA_PROMPT, QA_SCHEMA, QA_MCP) and must leave."
+    default: ""
+
+outputs:
+  report:
+    description: The report's path.
+    value: ${{ steps.test.outputs.report }}
+
+runs:
+  using: composite
+  steps:
+    - name: Claude Code, if the agent is the default and it isn't here
+      if: inputs.agent == ''
+      shell: bash
+      run: command -v claude >/dev/null || npm install -g --no-fund --no-audit @anthropic-ai/claude-code
+    - name: Test
+      id: test
+      shell: bash
+      env:
+        CHARTER: ${{ inputs.charter }}
+        PHONE_URL: ${{ inputs.phone-url }}
+        PHONE_TOKEN: ${{ inputs.phone-token }}
+        REPORT: ${{ inputs.report }}
+        MINUTES: ${{ inputs.minutes }}
+        MODEL: ${{ inputs.model }}
+        BUDGET: ${{ inputs.budget }}
+        AGENT: ${{ inputs.agent }}
+      run: |
+        echo "report=$REPORT" >> "$GITHUB_OUTPUT"
+        "$GITHUB_ACTION_PATH/../../qa/test.sh" "$CHARTER"

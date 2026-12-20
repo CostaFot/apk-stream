@@ -72,7 +72,23 @@ session ends.
 - `mcp/`: `phone_mcp.py`, an MCP server over stdio for one phone that is
   already running, with no front door (`PHONE_URL`, `PHONE_TOKEN`): the same
   tools, for an agent on a CI runner or this machine. `phonetools.py` there
-  is a link to the front door's.
+  is a link to the front door's. With `PHONE_MINUTES` every answer ends with
+  the time the agent has used.
+- `qa/`: one agent tests the app on one phone to one charter and writes a
+  report (COS-431).
+  - `test.sh`: the whole of it, for a phone that is already running: builds
+    the prompt (`prompt.md`, then the charter), runs the agent command in an
+    empty folder with only the phone's tools, and writes `report.json`. The
+    agent is Claude Code unless `AGENT` says otherwise; its header says what
+    a replacement gets and must leave.
+  - `charters/`: what to test, one markdown file each (features, layouts,
+    stability). A charter can be any file.
+  - `report.schema.json`: the report. A contract, like the tool names: add,
+    don't rename. `run` (charter, time, turns, cost, tokens) is `report.py`'s,
+    which also checks the agent's report against the schema.
+- `actions/test/`: `test.sh` as a composite action, for a workflow here or in
+  another repo. `.github/workflows/qa-charter.yml` runs it by hand on Not a
+  Phone and uploads the report.
 - `sample/`: Not a Phone, our sample app (Compose, release build). Sixteen
   hardware tests that show what the stream does and say what it can't (sound,
   two fingers, a camera); a test that can tell marks itself. The seventeenth,

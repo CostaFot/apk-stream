@@ -1,0 +1,35 @@
+# A phone on a GitHub runner, with no front door and no Railway (COS-428):
+# spike/runner/phone.sh builds the session image with Not a Phone in it,
+# starts it and prints the screen as text before and after a tap, with how
+# long each part took. The numbers go in the run's summary.
+#
+# By hand. A workflow that isn't on the default branch can't be started by
+# hand, so while it lives on its own branch a push there runs it too.
+name: Phone on a runner
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [phone-on-runner]
+    paths:
+      - spike/runner/**
+      - session/**
+      - .github/workflows/phone-on-runner.yml
+
+permissions:
+  contents: read
+
+jobs:
+  phone:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - name: Build a phone, start it, look and tap
+        run: SHOT="$RUNNER_TEMP/screen.png" spike/runner/phone.sh
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: screen
+          path: ${{ runner.temp }}/screen.png
+          if-no-files-found: ignore

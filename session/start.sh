@@ -7,28 +7,26 @@
 set -u
 W=${WIDTH:-540}; H=${HEIGHT:-1200}
 
-# A square screen, so the app's window fits either way up: when an app asks for
-# landscape, apksim turns its display and resizes the window to 1200x540.
-# server.py keeps the window in the top left corner and captures
-# only that much of the screen.
-S=$(( W > H ? W : H ))
+# A square screen, so the app's window fits either way up and at any size the
+# player may pick (server.py's screen_size(): a tablet, 1680 pixels a side at
+# most). server.py keeps the window in the top left corner and captures only
+# that much of the screen.
+S=${SCREEN_SIDE:-1680}; S=$(( W > S ? W : S )); S=$(( H > S ? H : S ))
+export SCREEN_SIDE=$S
 Xvfb :99 -screen 0 "${S}x${S}x24" -br -nolisten tcp &
 # apksim's stdout goes here too: server.py follows the window's size from its
 # "DROIDSIM-RUN window" and "display-changed" lines.
 EVENTS=${APP_EVENTS:-/tmp/app.out}
 : > "$EVENTS"
-# The same phone on its side, for an app that asks for landscape as it starts:
-# server.py writes "landscape" here and quits the app, and the loop below starts
-# it again on this profile, so it draws for the right shape from the start.
-ORIENTATION=${APP_ORIENTATION:-/tmp/orientation}
-rm -f "$ORIENTATION"
+# The device as it is now: server.py writes the profile again with the
+# screen's size whenever it changes (Size, Rotate, an app that asks for
+# landscape), and the loop below starts the app on it, so an app that starts
+# again finds the screen as it left it.
+NOW=${APP_PROFILE:-/tmp/profile.json}
+rm -f "$NOW"
 # The distribution's Python, not whatever PATH finds first: in a Railway
 # sandbox that is a mise shim, a 216 MB binary read cold before Python starts.
 PY=/usr/bin/python3; [ -x "$PY" ] || PY=python3
-# Not needed until the app turns, so it doesn't hold up the start.
-"$PY" -c 'import json, sys
-p = json.load(open(sys.argv[1])); p["width"], p["height"] = p["height"], p["width"]
-json.dump(p, open(sys.argv[2], "w"))' /app/profile.json /tmp/profile-landscape.json &
 # Only DISPLAY: apksim finds X11 by itself, and SDL_VIDEODRIVER=x11 would reach
 # the app too, where a game's own SDL (built for Android) quits with "x11 not
 # available". The tunable lets glibc 2.41+ load libraries that ask for an
@@ -99,7 +97,7 @@ if [ "${APP[0]}" != run ] || [ -n "${APP[1]}" ]; then
   (
     while true; do
       profile=/app/profile.json
-      [ "$(cat "$ORIENTATION" 2>/dev/null)" = landscape ] && profile=/tmp/profile-landscape.json
+      [ -s "$NOW" ] && profile=$NOW
       # APP_EXTRAS: launch-intent extras, e.g. "--es mode probe" or "--ei fps 30"
       apksim "${APP[@]}" --window --scale 1 --audio null \
         --profile "$profile" --instance s ${APKSIM_ARGS:-} -- ${APP_EXTRAS:-} \

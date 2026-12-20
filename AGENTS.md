@@ -18,16 +18,21 @@ session ends.
 ## Layout
 
 - `session/`: one phone, as a container image.
-  - `start.sh` runs Xvfb and the app in a window. A split APK set mounted at
+  - `start.sh` runs Xvfb and the app in a window, restarting it when it
+    exits, on `/tmp/profile.json` once server.py has written one (the
+    screen as it was). A split APK set mounted at
     `/app/parts` (base named `base.apk`) is installed through apksim's adbd
     instead of `app.apk` (gitignored: copy one in).
   - `server.py` serves the player and a WebSocket: H.264 out, one frame per
-    message; input and ping in. It follows the window when the app turns
-    (`size` messages) and sets tilt and location again when the app restarts
-    or the display turns. `/views` is the screen as text (apksim's
+    message; input and ping in. It follows the window when the app turns or
+    the screen changes size (`size` messages), keeps the new size for the
+    next restart, and sets tilt and location (or a walk) again when the app
+    restarts or the display turns. `/views` is the screen as text (apksim's
     `dump-views`).
-  - `player.html` decodes with WebCodecs: Back, Rotate, Dark mode, Tilt,
-    Location, Screenshot, and the latency probe (`&probe=1`).
+  - `player.html` decodes with WebCodecs: Back, Rotate, Size (presets, dp,
+    or the front door's corner to drag), Dark mode, Tilt, Location (and a
+    walk in circles), Screenshot, Restart, Logcat, and the latency probe
+    (`&probe=1`).
   - `prefetch.py`: on Railway, the front door's first exec in a new
     sandbox starts it; it reads what a start reads from the cold disk
     (`/app/prefetch.list`, made by `spike/railway/warm.sh`), 32 reads at a

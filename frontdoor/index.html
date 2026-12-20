@@ -39,20 +39,23 @@
     --red: #ff5a3c;
     --mono: "Martian Mono", ui-monospace, monospace;
     --sans: "Instrument Sans", system-ui, sans-serif;
-    /* the phone matches session/player.html inside it: the screen's long side is
-       height - 130px, at 540:1200; turned, the phone lies on its side */
     --h: min(calc(100vh - 110px), 940px);   /* the rest: header, footer, padding */
-    --long: calc(var(--h) - 130px);
-    --sw: calc(var(--long) * 0.45); --sh: var(--long);
-    --w: calc(var(--sw) + 40px); --ph: calc(var(--sh) + 130px);
+    --room: calc(100vw - 532px);            /* beside the panel: padding, gap, panel, bezels */
   }
   /* below ~1100px the footer takes two lines */
   @media (min-width: 821px) and (max-width: 1100px) { :root { --h: min(calc(100vh - 130px), 940px); } }
-  main[data-orient="landscape"] {
-    --long: min(calc(var(--h) - 130px), calc(100vw - 96px));
-    --sw: var(--long); --sh: calc(var(--long) * 0.45);
+  /* The phone matches session/player.html inside it: the screen 12px from the
+     top, 130px under it for the buttons. The screen is --dpw x --dph dp (the
+     player says, as the app turns or the screen changes size) at --k px a dp:
+     a phone's 914 dp as tall as fits, a bigger screen smaller if it must be to
+     fit. A running phone is never too narrow for the player's buttons. */
+  main {
+    --dpw: 411; --dph: 914;
+    --k: min(calc((var(--h) - 130px) / 914), calc(var(--room) / var(--dpw)), calc((var(--h) - 130px) / var(--dph)));
+    --sw: calc(var(--k) * var(--dpw)); --sh: calc(var(--k) * var(--dph));
     --w: calc(var(--sw) + 40px); --ph: calc(var(--sh) + 130px);
   }
+  main[data-state="ready"] { --w: max(calc(var(--sw) + 40px), 324px); }
   * { box-sizing: border-box; }
   body {
     margin: 0; min-height: 100vh; color: var(--ink); font: 16px/1.5 var(--sans);
@@ -125,6 +128,20 @@
     font: 11px var(--mono); color: #6f7c7a;
   }
   iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; z-index: 1; }
+  /* the corner that resizes the screen, and the size it's dragged to */
+  .grip {
+    position: absolute; right: 10px; bottom: 10px; width: 16px; height: 16px; z-index: 2;
+    cursor: nwse-resize; touch-action: none; opacity: 0.6;
+    background: linear-gradient(135deg, transparent 46%, #6f7c7a 46% 54%, transparent 54% 66%,
+      #6f7c7a 66% 74%, transparent 74% 86%, #6f7c7a 86% 94%, transparent 94%);
+  }
+  .grip:hover, .resizing .grip { opacity: 1; }
+  .resizing iframe { pointer-events: none; }
+  .sizetag {
+    position: absolute; left: 50%; top: calc(12px + var(--sh) / 2); transform: translate(-50%, -50%);
+    z-index: 2; pointer-events: none; padding: 5px 9px; border-radius: 6px;
+    font: 500 12px var(--mono); font-variant-numeric: tabular-nums; color: #e6ecea; background: #0d0f12d0;
+  }
 
   /* the panel beside it */
   .panel { max-width: 380px; }
@@ -160,7 +177,7 @@
   .drop:focus-visible { outline: 1px dashed #4a555c; outline-offset: -10px; }
 
   @media (max-width: 820px) {
-    :root { --h: min(78vh, 760px); }
+    :root { --h: min(78vh, 760px); --room: calc(100vw - 96px); }
     main { grid-template-columns: 1fr; justify-items: center; gap: 24px; }
     .panel { order: -1; text-align: center; }
   }
@@ -194,6 +211,8 @@
     <span class="led" aria-hidden="true"></span>
     <div class="screen" id="screen"></div>
     <div class="caption" id="caption"></div>
+    <div class="grip" id="grip" title="Drag to change the screen’s size" hidden></div>
+    <div class="sizetag" id="sizetag" hidden></div>
   </div>
   <section class="panel" id="panel" aria-live="polite"></section>
 </main>
@@ -359,6 +378,7 @@ function render(s) {
       framed.src = s.player; framed.title = `${appName(s)}, running`;
       framed.allow = 'autoplay; gamepad; geolocation';
       document.querySelector('.phone').appendChild(framed);
+      grip.hidden = false;
     }
     caption.textContent = '';
     panel.innerHTML = `<p class="eyebrow">Running</p><h1>${name}</h1>
@@ -393,13 +413,64 @@ async function end(id) {
   if (res.ok) render(await res.json());
 }
 
-function unframe() { framed?.remove(); framed = null; delete main.dataset.orient; }
+function unframe() {
+  framed?.remove(); framed = null; $('grip').hidden = true;
+  shape = { ...PHONE }; reshape(shape.w, shape.h);
+}
 
-// The player says when the app's window turns, and the phone turns with it.
+// The phone takes the shape of the screen in it: the player says when the
+// app's window turns or changes size, with the screen's density and the sizes
+// it may take, and Android's dp come from that.
+const PHONE = { w: 411, h: 914, dpi: 210, min: 240, max: 1280, pixels: 1680 * 1050 };
+let shape = { ...PHONE }, reshapeTimer = 0;
+function reshape(w, h) { main.style.setProperty('--dpw', w); main.style.setProperty('--dph', h); }
 addEventListener('message', e => {
   if (!framed || e.source !== framed.contentWindow || e.data?.apkStream !== 'size') return;
-  main.dataset.orient = e.data.w > e.data.h ? 'landscape' : 'portrait';
+  const m = e.data, dpi = m.dpi || shape.dpi, dp = px => Math.floor(px * 160 / dpi + 1e-6);
+  shape = { w: dp(m.w), h: dp(m.h), dpi, min: m.min || shape.min, max: m.max || shape.max, pixels: m.pixels || shape.pixels };
+  clearTimeout(reshapeTimer); reshape(shape.w, shape.h);
 });
+
+// The phone's corner: drag it and the screen takes that size when it's let
+// go. The scale holds while it's dragged; the phone grows from its middle, so
+// the screen grows by twice the pointer's move. Clamped as server.py's
+// screen_size() does: each side within min..max dp, and no more pixels than
+// it allows (smaller, the same shape).
+const grip = $('grip'), sizetag = $('sizetag');
+let dragging = null;
+function fit(w, h) {
+  w = Math.min(Math.max(w, shape.min), shape.max); h = Math.min(Math.max(h, shape.min), shape.max);
+  const px = (shape.dpi / 160) ** 2, s = Math.min(1, Math.sqrt(shape.pixels / (w * h * px)));
+  return [Math.round(w * s), Math.round(h * s)];
+}
+grip.addEventListener('pointerdown', e => {
+  if (!framed) return;
+  e.preventDefault(); grip.setPointerCapture(e.pointerId);
+  const k = screen.getBoundingClientRect().width / shape.w;
+  dragging = { x: e.clientX, y: e.clientY, k, to: null };
+  main.style.setProperty('--k', k + 'px'); main.classList.add('resizing');
+});
+grip.addEventListener('pointermove', e => {
+  if (!dragging) return;
+  const [w, h] = fit(shape.w + 2 * (e.clientX - dragging.x) / dragging.k,
+                     shape.h + 2 * (e.clientY - dragging.y) / dragging.k);
+  if (dragging.to && dragging.to[0] === w && dragging.to[1] === h) return;
+  dragging.to = [w, h]; reshape(w, h);
+  sizetag.textContent = `${w} × ${h} dp`; sizetag.hidden = false;
+  framed?.contentWindow.postMessage({ apkStream: 'resizing', w, h }, '*');
+});
+function letGo() {
+  if (!dragging) return;
+  const to = dragging.to;
+  dragging = null; sizetag.hidden = true;
+  main.style.removeProperty('--k'); main.classList.remove('resizing');
+  if (!to || !framed) return;
+  framed.contentWindow.postMessage({ apkStream: 'resize', w: to[0], h: to[1] }, '*');
+  // no new size comes if it's the same one, or while the app restarts
+  clearTimeout(reshapeTimer); reshapeTimer = setTimeout(() => reshape(shape.w, shape.h), 2500);
+}
+grip.addEventListener('pointerup', letGo);
+grip.addEventListener('pointercancel', letGo);
 function clearTimers() { clearTimeout(pollTimer); clearInterval(clockTimer); }
 
 // The FAQ. Filled from the config when it opens, so the numbers are the

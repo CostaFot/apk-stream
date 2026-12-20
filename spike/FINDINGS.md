@@ -442,6 +442,63 @@ last line and uses only the newest size, and it never moves the window for a
 `host_window` line, which the window already matches. Two, three or more quick
 Rotates now settle on the last one with no `host_window` lines.
 
+## Screen sizes
+
+Tried 2026-12-20 in the local session image (podman, no GPU), with Not a
+Phone, for COS-411. Android Studio's resizable emulator switches between a
+few devices (phone, unfolded foldable, tablet) from a Display Mode menu;
+apksim can do any size, so the player has both.
+
+**What apksim does.** `resize W H` on the control socket makes the display
+that many pixels at the current rotation and the window follows, in 0.35 s:
+`display-changed size=WxH ... reason=ctl_resize`, the activity relaunched
+(or `config-changed`, as rotate does). The density stays the profile's (210
+dpi): there's no command for it, so a size is a different screen, not a
+different phone. A host window resized from outside does the same after a
+150 ms debounce (`reason=host_window_...`), but server.py never needs that.
+240 dp a side (316 pixels) still works.
+
+**What a bigger screen costs.** Machine-wide CPU while streaming 10 s, and
+the encoder alone:
+
+| Screen | Static | Not a Phone's GPU test | ffmpeg alone, GPU test |
+|---|---|---|---|
+| 540x1200 (411x914 dp) | 0.16 cores, 0.9 Mbit/s | 2.4 cores, 2.0 Mbit/s | 0.26 cores |
+| 1104x920 (841x700 dp) | 0.22, 1.0 | 3.1, 2.0 | |
+| 1680x1050 (1280x800 dp) | 0.36, 1.1 | 5.9, 2.0 | 0.69 cores |
+
+The app's own drawing grows with the pixels (llvmpipe), and on Railway the 2
+vCPU cap holds it, so a game on a tablet-sized screen draws fewer frames
+instead of costing more. The stream stays at `-maxrate` 2 Mbit/s. The
+encoder sits outside the cap and takes ~0.4 of a core more at the largest
+size: about a cent an hour on top of the $0.32 worst case. So a screen may
+be 240 to 1280 dp a side and at most 1680x1050's pixels (a bigger ask keeps
+its shape and shrinks: 5000x5000 dp gave 1328x1328). Xvfb's screen is 1680
+square for it.
+
+**Keeping it.** server.py writes `/tmp/profile.json` (the profile at the
+screen's size as it's shown) whenever the size changes, and start.sh starts
+the app on it, so Restart, or Back on the first screen, brings the app back
+on the same screen, turned or not. That replaced the landscape profile for
+apps that ask for landscape as they start. A size picked while the app
+restarts only goes into the file, and the next run opens at it.
+
+**The page.** The front door now sizes the phone in dp: a phone's 914 dp as
+tall as fits, and a bigger screen at the same scale unless it doesn't fit
+beside the panel. Dragging the phone's corner holds that scale, so the screen
+grows by twice the pointer's move (the phone grows from its middle); the
+picture stretches to the new shape while it's dragged, and the device takes
+the size when it's let go. The player fits its screen above the buttons
+(a size container) instead of reserving 130 px, and a running phone is at
+least 324 px wide, so the nine buttons take two rows.
+
+**Walking.** `location route [loop] POINTS` takes `LAT,LON,DT` points
+separated by `;` (DT: seconds from the previous one) and plays them
+(`source: route`, with speed and bearing); `location set` stops it. Walk a
+loop goes round a 100 m circle at 1.4 m/s, 12 points, about 7.5 minutes a
+lap, and server.py starts it again after a restart. Not a Phone's Location
+test passed from it.
+
 ## What an app sees: the sample app
 
 Not a Phone (`sample/`, 2026-12-20) asks Android about the phone it runs on,

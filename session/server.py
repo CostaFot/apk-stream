@@ -5,17 +5,23 @@ The display (Xvfb) and the app (apksim, windowed) are started by start.sh. A
 viewer connecting to /ws starts an ffmpeg that grabs the app's window and
 encodes it; each encoded frame goes out as one binary WebSocket message:
     1 byte flags (bit 0: keyframe) + 8 bytes float64 server time (ms) + Annex B
-Before the first frame, and whenever the window changes size (an app that asks
-for landscape turns it to 1200x540), a text message {"t": "size", "w", "h",
-"locked"} says what the frames that follow are (locked: the app holds its
-orientation, so it can't be turned); the stream starts again with a keyframe.
+The first text message, {"t": "hello", "w", "h", "fps", "dpi", "min", "max",
+"pixels"}, gives the screen's size in pixels, its density, and the sizes the
+player may ask for (screen_size()). Before the first frame, and whenever the
+window changes size (a Size, a Rotate, an app that asks for landscape),
+{"t": "size", "w", "h", "dpi", "locked"} says what the frames that follow are
+(locked: the app holds its orientation, so it can't be turned); the stream
+starts again with a keyframe.
 Text messages from the browser are JSON: {"t": "down|move|up", "x", "y"} in the
 window's pixels as it is now, {"t": "key", "k"}, {"t": "text", "s"},
 {"t": "ping", "c"} (answered with pong), {"t": "rotate"} (portrait to landscape
-and back, as turning the phone would), {"t": "night", "on"} (dark mode; the
+and back, as turning the phone would), {"t": "resize", "w", "h"} (a screen of
+that size in dp, as the device holds it now), {"t": "restart"} (the app quits
+and start.sh starts it again), {"t": "night", "on"} (dark mode; the
 server says {"t": "night", "on"} when a viewer connects and after each change),
-{"t": "tilt", "x", "y"} (which way is down, see Device) and {"t": "location",
-"lat", "lon"} (the server says {"t": "tilt"} and {"t": "location"} back when a
+{"t": "tilt", "x", "y"} (which way is down, see Device), {"t": "location",
+"lat", "lon"} and {"t": "walk"} (round and round where it is; the server says
+{"t": "tilt"} and {"t": "location", "lat", "lon", "walking"} back when a
 viewer connects, and the location after each change). GET /screenshot (?at=
 the player's local time, for the file's name) is a PNG of the app's display, as
 a download.
@@ -26,8 +32,9 @@ swipes, keys and text and answers with the screen once it settles (act()),
 GET /logcat?n= is the end of the app's log.
 
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
-APP_EVENTS (apksim's stdout, which start.sh copies to a file), APP_ORIENTATION
-(written "landscape" to have start.sh run the app on its side), APKSIM_SOCK
+SCREEN_SIDE (the X screen's side, which no window may pass), APP_EVENTS
+(apksim's stdout, which start.sh copies to a file), APP_PROFILE (the device as
+it is now, which start.sh starts the app on when it starts again), APKSIM_SOCK
 (the app's control socket, when the app runs as another user).
 """
 
@@ -55,11 +62,20 @@ FPS = int(os.environ.get("FPS", "30"))
 W = int(os.environ.get("WIDTH", "540"))
 H = int(os.environ.get("HEIGHT", "1200"))
 DISPLAY = os.environ.get("DISPLAY", ":99")
+SIDE = int(os.environ.get("SCREEN_SIDE", "1680"))
 EVENTS = os.environ.get("APP_EVENTS", "/tmp/app.out")
-ORIENTATION = os.environ.get("APP_ORIENTATION", "/tmp/orientation")
+NOW = os.environ.get("APP_PROFILE", "/tmp/profile.json")
 SOCK = os.environ.get("APKSIM_SOCK") or os.path.expanduser(
     f"~/.apksim/run/{os.environ.get('INSTANCE', 's')}/control.sock")
 PAGE = (Path(__file__).parent / "player.html").read_bytes()
+PROFILE = json.loads((Path(__file__).parent / "profile.json").read_text())
+DPI = PROFILE.get("densityDpi", 160)
+# The screens the player may pick, a side at a time, in dp: from a flip
+# phone's cover screen to a tablet. Not more pixels than that tablet has at
+# the phone's density (1280x800 dp, 1680x1050 at 210 dpi): the app draws all
+# of them and the encoder sends them (spike/FINDINGS.md, "Screen sizes").
+MIN_DP, MAX_DP = 240, 1280
+MAX_PIXELS = round(1280 * DPI / 160) * round(800 * DPI / 160)
 WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 F_SETPIPE_SZ = 1031
 
@@ -136,11 +152,15 @@ class Window:
     a turn asked for on the control socket. When the app itself asks for
     landscape, apksim letterboxes the turned display in the portrait window.
 
+    Each new size is written to APP_PROFILE, so the app that starts again
+    after it quits (Back on its first screen, Restart) finds the device as it
+    was: the same screen, the same way up.
+
     An app that asks for landscape as it starts and takes the turn itself
     (relaunched=0: it handles the configuration change, as SDL games do) keeps
     drawing into a buffer of the old, portrait size, which apksim stretches. A
     phone would have it right, so the app is started again once, on a display
-    that is landscape from the start (start.sh reads ORIENTATION).
+    that is landscape from the start.
 
     An app that asked for an orientation holds it, as on a phone: Rotate is
     off from then on (apksim's rotate would turn it anyway).
@@ -166,7 +186,7 @@ class Window:
 
     def __init__(self, w, h):
         self.size, self.seq, self.xid, self.opened, self.locked = (w, h), 0, None, 0.0, False
-        self.rotation, self.title, self.up = 0, "", False
+        self.rotation, self.title, self.up, self.turned = 0, "", False, False
         self.x11 = ctypes.CDLL("libX11.so.6")
         self.x11.XOpenDisplay.restype = ctypes.c_void_p
         self.x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
@@ -234,9 +254,10 @@ class Window:
         if asked and not self.locked:
             self.locked, self.seq = True, self.seq + 1  # viewers hear it with the size
         if (asked and size[0] > size[1] and self.TAKEN.search(line)
-                and time.monotonic() - self.opened < 5 and not os.path.exists(ORIENTATION)):
+                and time.monotonic() - self.opened < 5 and not self.turned):
             print("the app asked for landscape as it started; starting it again on its side", flush=True)
-            Path(ORIENTATION).write_text("landscape\n")
+            self.turned = True
+            save_profile(*size)
             _quietly(ctl.cmd, "quit")
         return size
 
@@ -246,6 +267,27 @@ class Window:
         if size != self.size:
             print(f"window {self.size[0]}x{self.size[1]} -> {size[0]}x{size[1]}", flush=True)
             self.size, self.seq = size, self.seq + 1
+            _quietly(save_profile, *size)
+
+
+def save_profile(w, h):
+    """The device as it is now, w x h the way up it is, for start.sh to start
+    the app on next time."""
+    tmp = NOW + ".tmp"
+    Path(tmp).write_text(json.dumps(dict(PROFILE, width=w, height=h)))
+    os.replace(tmp, NOW)
+
+
+def screen_size(w_dp, h_dp):
+    """The display, in pixels, for a screen the player asks for in dp: each
+    side within MIN_DP..MAX_DP, no more than MAX_PIXELS in all (smaller, the
+    same shape) and no side past the X screen, even (H.264 wants that)."""
+    w, h = float(w_dp), float(h_dp)
+    if not (math.isfinite(w) and math.isfinite(h)):
+        raise ValueError(f"no such screen: {w_dp} x {h_dp}")
+    w, h = (min(max(v, MIN_DP), MAX_DP) * DPI / 160 for v in (w, h))
+    s = min(1.0, math.sqrt(MAX_PIXELS / (w * h)), SIDE / w, SIDE / h)
+    return round(w * s / 2) * 2, round(h * s / 2) * 2
 
 
 G = 9.80665
@@ -264,9 +306,13 @@ class Device:
     upright in landscape reads (9.8, 0, 0) at rotation 90, as apksim's
     "landscape" pose does."""
 
+    WALK = (100.0, 1.4, 12)  # metres out, metres a second, points a lap
+
     def __init__(self):
         self.tilt = (0.0, 1.0)
         self.location = None  # (lat, lon), once the player picks one
+        self.route = None     # the route command, while it walks
+        self.around = None    # (lat, lon) it walks around
 
     def accelerometer(self):
         x, y = self.tilt
@@ -289,10 +335,28 @@ class Device:
         if not (-90 <= lat <= 90 and -180 <= lon <= 180):
             raise ValueError(f"no such place: {lat}, {lon}")
         ctl.cmd(f"location set {lat:.6f} {lon:.6f}")
-        self.location = (lat, lon)
+        self.location, self.route = (lat, lon), None
+
+    def walk(self):
+        """Round and round a circle about where the device was put, at a
+        walking pace (a lap is about 7 minutes), until it's put somewhere."""
+        at = PROFILE.get("location", {})
+        lat, lon = self.location or (at.get("latitude", 0.0), at.get("longitude", 0.0))
+        r, speed, n = self.WALK
+        leg = 2 * math.pi * r / n / speed
+        points = []
+        for i in range(n + 1):  # back to the first, then the loop starts again there
+            a = 2 * math.pi * i / n
+            points.append(f"{lat + r * math.cos(a) / 111320:.6f},"
+                          f"{lon + r * math.sin(a) / (111320 * math.cos(math.radians(lat))):.6f},"
+                          f"{leg if i else 0:.1f}")
+        self.route, self.around = "location route loop " + ";".join(points), (lat, lon)
+        ctl.cmd(self.route)
 
     def restore(self, opened: bool):
-        if opened and self.location:
+        if opened and self.route:
+            ctl.cmd(self.route)
+        elif opened and self.location:
             self.set_location(*self.location)
         self._tilt()
 
@@ -337,7 +401,8 @@ def video_pump(ws: WebSocket, stop: threading.Event):
     while not stop.is_set():
         (w, h), seq = window.size, window.seq
         try:
-            ws.send(0x1, json.dumps({"t": "size", "w": w, "h": h, "locked": window.locked}).encode())
+            ws.send(0x1, json.dumps({"t": "size", "w": w, "h": h, "dpi": DPI,
+                                     "locked": window.locked}).encode())
         except OSError:
             return
         t0 = time.monotonic()
@@ -408,13 +473,21 @@ def handle_input(msg: dict, ws: WebSocket):
     elif t in ("down", "move", "up"):
         ctl.cmd(f"input {t} {int(msg['x'])} {int(msg['y'])}")
     elif t == "key":
-        ctl.cmd(f"input key {msg['k']}")
+        ctl.cmd(f"input key {key(msg['k'])}")
     elif t == "text":
         ctl.cmd("input text " + json.dumps(msg["s"]))
     elif t == "rotate" and not window.locked and window.up:
         turned = json.loads(ctl.cmd("display"))["rotation"] in (90, 270)
         if window.up:  # the app may have gone while that waited for the socket
             ctl.cmd("rotate 0" if turned else "rotate 90")
+    elif t == "resize":
+        w, h = screen_size(msg["w"], msg["h"])
+        if window.up:
+            ctl.cmd(f"resize {w} {h}")
+        else:  # starting again: it starts at this size (Window.follow says so)
+            save_profile(w, h)
+    elif t == "restart" and window.up:
+        ctl.cmd("quit")
     elif t == "night":
         ctl.cmd("night yes" if msg.get("on") else "night no")
         send_night(ws)
@@ -423,6 +496,17 @@ def handle_input(msg: dict, ws: WebSocket):
     elif t == "location":
         device.set_location(float(msg["lat"]), float(msg["lon"]))
         send_location(ws)
+    elif t == "walk":
+        device.walk()
+        send_location(ws)
+
+
+def key(k) -> str:
+    """A key for apksim's input key (BACK, ENTER, DEL, VOLUME_UP, ...), and
+    nothing that would end the line."""
+    if not re.fullmatch(r"[A-Z0-9_+]+", str(k)):
+        raise ValueError(f"no such key: {k!r}")
+    return str(k)
 
 
 def send_night(ws: WebSocket):
@@ -432,8 +516,11 @@ def send_night(ws: WebSocket):
 
 
 def send_location(ws: WebSocket):
+    """Where the device is, or what it walks around."""
     at = json.loads(ctl.cmd("location state"))["position"]
-    ws.send(0x1, json.dumps({"t": "location", "lat": at["latitude"], "lon": at["longitude"]}).encode())
+    lat, lon = device.around if device.route else (at["latitude"], at["longitude"])
+    ws.send(0x1, json.dumps({"t": "location", "lat": lat, "lon": lon,
+                             "walking": device.route is not None}).encode())
 
 
 def send_device(ws: WebSocket):
@@ -546,9 +633,7 @@ def act(actions: list) -> dict:
         elif t == "text":
             ctl.cmd("input text " + json.dumps(str(a["s"])))
         elif t == "key":
-            if not re.fullmatch(r"[A-Z0-9_+]+", str(a["k"])):
-                raise ValueError(f"no such key: {a['k']!r}")
-            ctl.cmd(f"input key {a['k']}")
+            ctl.cmd(f"input key {key(a['k'])}")
         elif t == "wait":
             time.sleep(min(float(a.get("ms", 500)), 10000) / 1000)
         else:
@@ -647,7 +732,8 @@ class Handler(BaseHTTPRequestHandler):
         self.connection.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
         ws = WebSocket(self.rfile, self.wfile)
         w, h = window.size
-        ws.send(0x1, json.dumps({"t": "hello", "w": w, "h": h, "fps": FPS}).encode())
+        ws.send(0x1, json.dumps({"t": "hello", "w": w, "h": h, "fps": FPS, "dpi": DPI,
+                                 "min": MIN_DP, "max": MAX_DP, "pixels": MAX_PIXELS}).encode())
         stop = threading.Event()
         threading.Thread(target=video_pump, args=(ws, stop), daemon=True).start()
         threading.Thread(target=_quietly, args=(send_device, ws), daemon=True).start()

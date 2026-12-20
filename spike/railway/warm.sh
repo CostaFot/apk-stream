@@ -56,8 +56,8 @@ stop_phone() {
     sleep 0.1
   done
   nft delete table inet apkstream 2>/dev/null || true
-  rm -rf /home/phone/.apksim/run/s /tmp/app.out /tmp/session.log /tmp/limits.log /tmp/orientation \
-    /tmp/profile-landscape.json /tmp/adbd.log /tmp/.X11-unix/X99 /tmp/.X99-lock
+  rm -rf /home/phone/.apksim/run/s /tmp/app.out /tmp/session.log /tmp/limits.log /tmp/profile.json \
+    /tmp/adbd.log /tmp/.X11-unix/X99 /tmp/.X99-lock
 }
 
 stop_phone

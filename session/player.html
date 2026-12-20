@@ -5,20 +5,23 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>apk-stream</title>
 <style>
-  :root { color-scheme: dark; }
-  body { margin: 0; background: #0d0f12; color: #9aa3ad; font: 13px/1.4 system-ui, sans-serif;
+  :root { color-scheme: dark; --ar: 0.45; }
+  html, body { height: 100%; }
+  body { margin: 0; box-sizing: border-box; background: #0d0f12; color: #9aa3ad; font: 13px/1.4 system-ui, sans-serif;
          display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 12px; }
-  /* as big as fits, either way up: --ar is the window's width / height */
-  #screen { --ar: 0.45; width: min(calc(100vw - 24px), calc((100vh - 130px) * var(--ar)));
-            aspect-ratio: var(--ar); background: #000; border-radius: 18px; touch-action: none; }
-  .bar { display: flex; gap: 6px 8px; align-items: center; flex-wrap: wrap; justify-content: center; }
+  /* The screen, as big as fits above the buttons, whichever shape: --ar is
+     the window's width / height. Size, Tilt and Location open over its bottom. */
+  #stage { flex: 1 1 0; min-height: 0; align-self: stretch; container-type: size;
+           display: flex; justify-content: center; align-items: flex-start; }
+  #shape { position: relative; width: min(100cqw, 100cqh * var(--ar)); aspect-ratio: var(--ar); }
+  #screen { display: block; width: 100%; height: 100%; background: #000; border-radius: 18px; touch-action: none; }
+  /* two rows in the front door's narrowest phone (324px) */
+  .bar { display: flex; gap: 6px; align-items: center; flex-wrap: wrap; justify-content: center; font-size: 12px; }
   button, a.button { background: #1b1f24; color: #dde3ea; border: 1px solid #2c333b; border-radius: 6px;
-           padding: 4px 11px; font: inherit; cursor: pointer; text-decoration: none; }
+           padding: 4px 9px; font: inherit; cursor: pointer; text-decoration: none; }
   button:disabled { opacity: 0.4; cursor: default; }
   button[aria-pressed="true"], button[aria-expanded="true"] { background: #dde3ea; color: #0d0f12; border-color: #dde3ea; }
   .meta { font-size: 11px; font-variant-numeric: tabular-nums; max-width: 640px; text-align: center; color: #6b747e; }
-  /* Tilt and Location open over the bottom of the screen */
-  #stage { position: relative; }
   .sheet { position: absolute; left: 50%; bottom: 10px; transform: translateX(-50%); box-sizing: border-box;
            width: min(320px, calc(100% - 20px)); padding: 12px; border-radius: 12px; color: #c4ccd5;
            background: #14181d; border: 1px solid #2c333b; box-shadow: 0 12px 30px -12px #000; }
@@ -33,11 +36,14 @@
   #placeForm { display: flex; gap: 6px; }
   #where { flex: 1; min-width: 0; background: #0d0f12; color: #dde3ea; border: 1px solid #2c333b;
            border-radius: 6px; padding: 4px 8px; font: inherit; }
-  #placeNow { margin-top: 8px; font-variant-numeric: tabular-nums; }
+  #placeNow, #sizeNow { margin-top: 8px; font-variant-numeric: tabular-nums; }
+  #sizeForm { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
+  #sizeForm input { width: 5em; background: #0d0f12; color: #dde3ea; border: 1px solid #2c333b;
+                    border-radius: 6px; padding: 4px 8px; font: inherit; font-variant-numeric: tabular-nums; }
 </style>
 </head>
 <body>
-<div id="stage">
+<div id="stage"><div id="shape">
   <canvas id="screen"></canvas>
   <div class="sheet" id="tiltSheet" hidden>
     <div class="tilt">
@@ -55,17 +61,30 @@
       <input id="where" placeholder="latitude, longitude" autocomplete="off" spellcheck="false" aria-label="Latitude, longitude">
       <button>Set</button>
     </form>
-    <div class="chips" id="places"><button id="mine" hidden>Where I am</button></div>
+    <div class="chips" id="places"><button id="mine" hidden>Where I am</button><button id="walk">Walk a loop</button></div>
     <p id="placeNow"></p>
   </div>
-</div>
+  <div class="sheet" id="sizeSheet" hidden>
+    <h2>Size</h2>
+    <div class="chips" id="sizes"></div>
+    <form id="sizeForm">
+      <input id="sizeW" type="number" inputmode="numeric" aria-label="Width in dp">×
+      <input id="sizeH" type="number" inputmode="numeric" aria-label="Height in dp">dp
+      <button>Set</button>
+    </form>
+    <p id="sizeNow"></p>
+  </div>
+</div></div>
 <div class="bar">
   <button id="back">Back</button>
   <button id="rotate" title="Turn the device">Rotate</button>
+  <button id="size" aria-expanded="false" aria-controls="sizeSheet" title="Change the screen’s size">Size</button>
   <button id="night" aria-pressed="false" title="Dark mode">Dark mode</button>
   <button id="tilt" aria-expanded="false" aria-controls="tiltSheet" title="Tip the device">Tilt</button>
   <button id="place" aria-expanded="false" aria-controls="placeSheet" title="Move the device">Location</button>
   <a id="shot" class="button" download title="Save what’s on the screen">Screenshot</a>
+  <button id="restart" title="Quit the app and start it again">Restart</button>
+  <a id="logcat" class="button" target="_blank" rel="noopener" title="The app’s log, in a new tab">Logcat</a>
   <button id="measure" hidden>Measure latency</button>
 </div>
 <div class="meta"><span id="stats">connecting…</span> <span id="out"></span></div>
@@ -78,6 +97,8 @@ const stats = document.getElementById('stats');
 const out = document.getElementById('out');
 
 let W = 540, H = 1200, decoder = null, configured = false, seq = 0, night = false;
+// the screen's density, and the sizes it may take (server.py's screen_size())
+let DPI = 210, limits = { min: 240, max: 1280, pixels: 1680 * 1050 };
 let frames = 0, bytes = 0, decodeMsSum = 0, lastRate = performance.now();
 let brightWaiters = [];  // [{want: bool, resolve}]
 const pingWaiters = new Map();
@@ -109,27 +130,32 @@ function onFrame(frame) {
   frames++;
 }
 
-// The window changed size (the app turned to landscape, or back): a new stream
-// follows, starting with a keyframe, so drop the old decoder with whatever it
-// still holds. A front door framing this page reshapes its phone to match.
+// The window changed size (a Size, a Rotate, an app that turned to landscape):
+// a new stream follows, starting with a keyframe, so drop the old decoder with
+// whatever it still holds. A front door framing this page reshapes its phone
+// to match.
 function setSize(w, h) {
   if (decoder && decoder.state !== 'closed') decoder.close();
   configured = false;
-  if (w === W && h === H && canvas.width === W) return;
+  clearTimeout(unstretch);
+  document.documentElement.style.setProperty('--ar', w / h);
+  const changed = w !== W || h !== H || canvas.width !== W;
   W = w; H = h; canvas.width = W; canvas.height = H;
-  canvas.style.setProperty('--ar', W / H);
-  if (parent !== window) parent.postMessage({ apkStream: 'size', w: W, h: H }, '*');
+  showSize();
+  if (changed && parent !== window)
+    parent.postMessage({ apkStream: 'size', w: W, h: H, dpi: DPI, ...limits }, '*');
 }
 
 ws.onmessage = ev => {
   if (typeof ev.data === 'string') {
     const msg = JSON.parse(ev.data);
+    if (msg.t === 'hello' && msg.dpi) { DPI = msg.dpi; limits = { min: msg.min, max: msg.max, pixels: msg.pixels }; }
     if (msg.t === 'hello' || msg.t === 'size') setSize(msg.w, msg.h);
     if (msg.t === 'size') { rotateBtn.disabled = msg.locked;
                             rotateBtn.title = msg.locked ? 'This app won’t turn' : 'Turn the device'; }
     if (msg.t === 'night') { night = msg.on; nightBtn.setAttribute('aria-pressed', night); }
     if (msg.t === 'tilt') { tilt = { x: msg.x, y: msg.y }; drawPad(); }
-    if (msg.t === 'location') showPlace(msg.lat, msg.lon);
+    if (msg.t === 'location') showPlace(msg.lat, msg.lon, msg.walking);
     if (msg.t === 'pong') { const r = pingWaiters.get(msg.c); if (r) { pingWaiters.delete(msg.c); r(performance.now() - msg.c); } }
     return;
   }
@@ -178,6 +204,13 @@ const rotateBtn = document.getElementById('rotate');
 rotateBtn.onclick = () => send({ t: 'rotate' });
 const nightBtn = document.getElementById('night');
 nightBtn.onclick = () => send({ t: 'night', on: !night });
+// Restart: the app quits and starts again, about 3 s later
+const restartBtn = document.getElementById('restart');
+restartBtn.onclick = () => {
+  send({ t: 'restart' });
+  restartBtn.disabled = true; setTimeout(() => { restartBtn.disabled = false; }, 4000);
+};
+document.getElementById('logcat').href = `/logcat?t=${encodeURIComponent(token)}&n=1000`;
 document.addEventListener('keydown', e => {
   if (e.target.closest?.('input, #pad')) return;  // typed into the page itself
   if (e.key === 'Escape' && openSheet()) return;
@@ -187,8 +220,9 @@ document.addEventListener('keydown', e => {
   else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) send({ t: 'text', s: e.key });
 });
 
-// Tilt and Location: one sheet open at a time, over the bottom of the screen
-const sheets = { tilt: document.getElementById('tilt'), place: document.getElementById('place') };
+// Size, Tilt and Location: one sheet open at a time, over the bottom of the screen
+const sheets = { size: document.getElementById('size'), tilt: document.getElementById('tilt'),
+                 place: document.getElementById('place') };
 const sheetOf = btn => document.getElementById(btn.getAttribute('aria-controls'));
 // Opens the named sheet, or closes it if it's open, and closes the other.
 // With no name, closes whichever is open and says whether one was.
@@ -202,8 +236,58 @@ function openSheet(name) {
   if (!sheetOf(sheets.tilt).hidden) drawPad();
   return was;
 }
+sheets.size.onclick = () => openSheet('size');
 sheets.tilt.onclick = () => openSheet('tilt');
 sheets.place.onclick = () => openSheet('place');
+
+// Size: a few devices, or any size in dp, as the device is held now (Rotate
+// turns it). Android counts dp down from the pixels, as dp() does.
+const sizeNow = document.getElementById('sizeNow');
+const sizeW = document.getElementById('sizeW'), sizeH = document.getElementById('sizeH');
+const SIZES = [['Phone', 411, 914], ['Small phone', 360, 640], ['Foldable', 841, 701], ['Tablet', 1280, 800]];
+const dp = px => Math.floor(px * 160 / DPI + 1e-6);
+const near = (a, b) => Math.abs(a - b) <= 1;
+const sizeChips = SIZES.map(([name, w, h]) => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = name; b.setAttribute('aria-pressed', 'false');
+  b.onclick = () => send({ t: 'resize', w, h });
+  document.getElementById('sizes').appendChild(b);
+  return b;
+});
+// Android's window size classes, by width
+const widthClass = w => w < 600 ? 'compact' : w < 840 ? 'medium' : w < 1200 ? 'expanded' : w < 1600 ? 'large' : 'extra-large';
+function showSize() {
+  const w = dp(W), h = dp(H);
+  sizeNow.textContent = `${w} × ${h} dp at ${DPI} dpi, ${widthClass(w)} width.` +
+    (parent !== window ? ' Or drag the device’s corner.' : '');
+  for (const f of [sizeW, sizeH]) { f.min = limits.min; f.max = limits.max; }
+  if (document.activeElement !== sizeW && document.activeElement !== sizeH) { sizeW.value = w; sizeH.value = h; }
+  SIZES.forEach(([, sw, sh], i) => sizeChips[i].setAttribute('aria-pressed',
+    (near(w, sw) && near(h, sh)) || (near(w, sh) && near(h, sw))));
+}
+document.getElementById('sizeForm').onsubmit = e => {
+  e.preventDefault();
+  const w = Number(sizeW.value), h = Number(sizeH.value);
+  if (!(w > 0 && h > 0)) return;
+  send({ t: 'resize', w, h });
+  document.activeElement.blur();
+};
+for (const f of [sizeW, sizeH]) f.addEventListener('keydown', e => { if (e.key === 'Escape') { openSheet(); sheets.size.focus(); } });
+
+// A front door framing this page gives its phone a corner to drag: while it's
+// dragged the picture stretches to the new shape, and when it's let go the
+// device takes that size (in dp). The stretch goes when the new size comes,
+// or after a moment if none does (the same size, or the app restarting).
+let unstretch = 0;
+addEventListener('message', e => {
+  const m = e.data;
+  if (parent === window || e.source !== parent || !Number.isFinite(m?.w) || !Number.isFinite(m?.h)) return;
+  if (m.apkStream === 'resizing') { clearTimeout(unstretch); document.documentElement.style.setProperty('--ar', m.w / m.h); }
+  if (m.apkStream === 'resize') {
+    send({ t: 'resize', w: m.w, h: m.h });
+    clearTimeout(unstretch); unstretch = setTimeout(() => document.documentElement.style.setProperty('--ar', W / H), 2500);
+  }
+});
 
 // Tilt: the ball sits where down is, in the picture as shown (server.py's
 // Device turns it into the accelerometer's frame). It stays where it's left.
@@ -262,12 +346,14 @@ for (const [name, lat, lon] of PLACES) {
   b.onclick = () => send({ t: 'location', lat, lon });
   document.getElementById('places').appendChild(b);
 }
-function showPlace(lat, lon) {
+function showPlace(lat, lon, walking) {
   const f = v => v.toFixed(5).replace('-', '−'), a = document.createElement('a');
-  a.href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=11/${lat}/${lon}`;
+  a.href = `https://www.openstreetmap.org/?mlat=${lat}&mlon=${lon}#map=${walking ? 16 : 11}/${lat}/${lon}`;
   a.target = '_blank'; a.rel = 'noopener'; a.textContent = `${f(lat)}, ${f(lon)}`;
-  placeNow.replaceChildren('The device is at ', a, '.');
+  if (walking) placeNow.replaceChildren('The device is walking round ', a, ', 100 m out, about 7 minutes a lap.');
+  else placeNow.replaceChildren('The device is at ', a, '.');
 }
+document.getElementById('walk').onclick = () => send({ t: 'walk' });
 document.getElementById('placeForm').onsubmit = e => {
   e.preventDefault();
   const n = where.value.match(/-?\d+(?:\.\d+)?/g)?.map(Number) || [];

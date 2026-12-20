@@ -32,10 +32,13 @@ machine I own.
 | Type | the app gets the keys |
 | Back | Android's back |
 | Rotate | turns the device. The one on the page lies on its side |
+| Size | a phone, a foldable, a tablet, or any size in dp. Or drag the device's corner |
 | Dark mode | the system theme, both ways |
 | Tilt | drag the ball to whichever side is down |
-| Location | a city, a latitude and longitude, or where you are |
+| Location | a city, a latitude and longitude, where you are, or a walk in circles |
 | Screenshot | the screen as a PNG |
+| Restart | the app quits and starts again, on the same screen |
+| Logcat | the app's log, in a new tab |
 
 <!-- shot: same capture as the hero, full page width: Rotate, Dark mode, Rotate -->
 <img src="assets/screenshots/turn.gif" width="700" alt="Rotate, then Dark mode">

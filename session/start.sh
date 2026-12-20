@@ -18,6 +18,11 @@ Xvfb :99 -screen 0 "${S}x${S}x24" -br -nolisten tcp &
 # "DROIDSIM-RUN window" and "display-changed" lines.
 EVENTS=${APP_EVENTS:-/tmp/app.out}
 : > "$EVENTS"
+# apksim's stderr, every run's: the app's log at I and up, and the only place
+# a crash's stack trace outlives the app (the log buffer dies with it).
+# server.py's Logcat reads it. It still goes to this script's stderr as well.
+APP_LOG=${APP_LOG:-/tmp/app.log}
+: > "$APP_LOG"
 # The device as it is now: server.py writes the profile again with the
 # screen's size whenever it changes (Size, Rotate, an app that asks for
 # landscape), and the loop below starts the app on it, so an app that starts
@@ -101,7 +106,7 @@ if [ "${APP[0]}" != run ] || [ -n "${APP[1]}" ]; then
       # APP_EXTRAS: launch-intent extras, e.g. "--es mode probe" or "--ei fps 30"
       apksim "${APP[@]}" --window --scale 1 --audio null \
         --profile "$profile" --instance s ${APKSIM_ARGS:-} -- ${APP_EXTRAS:-} \
-        > >(tee -a "$EVENTS")
+        > >(tee -a "$EVENTS") 2> >(tee -a "$APP_LOG" >&2)
       echo "app exited with $?, restarting" >&2
       sleep 1
     done

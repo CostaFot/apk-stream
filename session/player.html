@@ -40,6 +40,25 @@
   #sizeForm { display: flex; gap: 6px; align-items: center; margin-top: 8px; }
   #sizeForm input { width: 5em; background: #0d0f12; color: #dde3ea; border: 1px solid #2c333b;
                     border-radius: 6px; padding: 4px 8px; font: inherit; font-variant-numeric: tabular-nums; }
+  /* Logcat: wider and taller than the other sheets, the newest line at the bottom */
+  #logSheet { left: 8px; right: 8px; bottom: 8px; width: auto; height: 60%; transform: none; padding: 8px;
+              display: flex; flex-direction: column; gap: 6px; }
+  #logSheet[hidden] { display: none; }
+  .logbar { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; font-size: 11px; }
+  .logbar button, .logbar a.button { padding: 1px 7px; }
+  #logFind { flex: 1; min-width: 6em; background: #0d0f12; color: #dde3ea; border: 1px solid #2c333b;
+             border-radius: 6px; padding: 1px 6px; font: inherit; }
+  #logLines { flex: 1; min-height: 0; overflow: auto; font: 11px/1.35 ui-monospace, monospace;
+              white-space: pre-wrap; overflow-wrap: anywhere; color: #c4ccd5; }
+  #logLines .t { color: #5d6670; }
+  #logLines .V { color: #6b747e; }
+  #logLines .D { color: #8f99a3; }
+  #logLines .W { color: #f0a020; }
+  #logLines .E, #logLines .F { color: #ff7070; }
+  #logLines .head { font-weight: 700; }
+  #logLines .mark { margin: 3px 0; padding: 2px 6px; border-radius: 4px; background: #2c333b; color: #dde3ea; }
+  #logLines .mark.crash, #logLines .mark.anr { background: #4a1f1f; color: #ffd0d0; }
+  #logcat.alert { border-color: #ff7070; color: #ff7070; }
 </style>
 </head>
 <body>
@@ -74,6 +93,16 @@
     </form>
     <p id="sizeNow"></p>
   </div>
+  <div class="sheet" id="logSheet" hidden>
+    <div class="logbar">
+      <span class="chips" id="levels" style="margin:0;gap:2px"></span>
+      <button id="appOnly" aria-pressed="true" title="Leave out apksim’s own lines">App only</button>
+      <input id="logFind" type="search" placeholder="Search" aria-label="Search the log" autocomplete="off" spellcheck="false">
+      <button id="logClear" title="Empty the list">Clear</button>
+      <a id="logSave" class="button" title="Save the lines shown as text">Save</a>
+    </div>
+    <div id="logLines" role="log"></div>
+  </div>
 </div></div>
 <div class="bar">
   <button id="back">Back</button>
@@ -84,7 +113,7 @@
   <button id="place" aria-expanded="false" aria-controls="placeSheet" title="Move the device">Location</button>
   <a id="shot" class="button" download title="Save what’s on the screen">Screenshot</a>
   <button id="restart" title="Quit the app and start it again">Restart</button>
-  <a id="logcat" class="button" target="_blank" rel="noopener" title="The app’s log, in a new tab">Logcat</a>
+  <button id="logcat" aria-expanded="false" aria-controls="logSheet" title="The app’s log">Logcat</button>
   <button id="measure" hidden>Measure latency</button>
 </div>
 <div class="meta"><span id="stats">connecting…</span> <span id="out"></span></div>
@@ -156,6 +185,7 @@ ws.onmessage = ev => {
     if (msg.t === 'night') { night = msg.on; nightBtn.setAttribute('aria-pressed', night); }
     if (msg.t === 'tilt') { tilt = { x: msg.x, y: msg.y }; drawPad(); }
     if (msg.t === 'location') showPlace(msg.lat, msg.lon, msg.walking);
+    if (msg.t === 'log') addLogs(msg.lines);
     if (msg.t === 'pong') { const r = pingWaiters.get(msg.c); if (r) { pingWaiters.delete(msg.c); r(performance.now() - msg.c); } }
     return;
   }
@@ -210,7 +240,6 @@ restartBtn.onclick = () => {
   send({ t: 'restart' });
   restartBtn.disabled = true; setTimeout(() => { restartBtn.disabled = false; }, 4000);
 };
-document.getElementById('logcat').href = `/logcat?t=${encodeURIComponent(token)}&n=1000`;
 document.addEventListener('keydown', e => {
   if (e.target.closest?.('input, #pad')) return;  // typed into the page itself
   if (e.key === 'Escape' && openSheet()) return;
@@ -220,9 +249,9 @@ document.addEventListener('keydown', e => {
   else if (e.key.length === 1 && !e.ctrlKey && !e.metaKey) send({ t: 'text', s: e.key });
 });
 
-// Size, Tilt and Location: one sheet open at a time, over the bottom of the screen
+// Size, Tilt, Location and Logcat: one sheet open at a time, over the bottom of the screen
 const sheets = { size: document.getElementById('size'), tilt: document.getElementById('tilt'),
-                 place: document.getElementById('place') };
+                 place: document.getElementById('place'), log: document.getElementById('logcat') };
 const sheetOf = btn => document.getElementById(btn.getAttribute('aria-controls'));
 // Opens the named sheet, or closes it if it's open, and closes the other.
 // With no name, closes whichever is open and says whether one was.
@@ -234,11 +263,13 @@ function openSheet(name) {
     sheet.hidden = !open; btn.setAttribute('aria-expanded', open);
   }
   if (!sheetOf(sheets.tilt).hidden) drawPad();
+  if (!logSheet.hidden) { sheets.log.classList.remove('alert'); logLines.scrollTop = logLines.scrollHeight; }
   return was;
 }
 sheets.size.onclick = () => openSheet('size');
 sheets.tilt.onclick = () => openSheet('tilt');
 sheets.place.onclick = () => openSheet('place');
+sheets.log.onclick = () => openSheet('log');
 
 // Size: a few devices, or any size in dp, as the device is held now (Rotate
 // turns it). Android counts dp down from the pixels, as dp() does.
@@ -371,6 +402,72 @@ mine.onclick = () => {
     p => send({ t: 'location', lat: p.coords.latitude, lon: p.coords.longitude }),
     err => placeNow.replaceChildren(`Your browser didn’t say (${err.message || 'refused'}).`),
     { timeout: 15000, maximumAge: 60000 });
+};
+
+// Logcat: the app's log as it comes (server.py's AppLog), kept here, in time
+// order: D and V lines come from the app's buffer a moment after the rest.
+// An entry is [time, level, tag, message]; level "!" is a run that ended, its
+// tag how. A crash or an ANR while the sheet is shut marks the button.
+const logSheet = document.getElementById('logSheet'), logLines = document.getElementById('logLines');
+const appOnly = document.getElementById('appOnly'), logFind = document.getElementById('logFind');
+const LEVELS = 'VDIWEF', LEVEL_NAMES = { V: 'Verbose', D: 'Debug', I: 'Info', W: 'Warning', E: 'Error' };
+let logs = [], minLevel = 'V';
+const own = e => !e[1] || e[2].startsWith('droidsim') || e[2] === 'apksim_engine';
+function shown(e) {
+  if (e[1] === '!') return true;
+  if (appOnly.getAttribute('aria-pressed') === 'true' && own(e)) return false;
+  if (LEVELS.indexOf(e[1] || 'V') < LEVELS.indexOf(minLevel)) return false;
+  const q = logFind.value.trim().toLowerCase();
+  return !q || `${e[2]} ${e[3]}`.toLowerCase().includes(q);
+}
+const logText = e => e[1] === '!' ? `----- ${e[3]} -----` : e[1] ? `${e[1]} ${e[2]}: ${e[3]}` : e[3];
+function logRow(e) {
+  const d = document.createElement('div'), t = document.createElement('span');
+  t.className = 't'; t.textContent = e[0].slice(6) + ' ';  // the time, without the date
+  if (e[1] === '!') { d.className = `mark ${e[2]}`; d.append(t, e[3]); }
+  else {
+    d.className = e[1]; d.append(t, logText(e));
+    if (/^(FATAL EXCEPTION|Caused by:|ANR in )/.test(e[3])) d.classList.add('head');
+  }
+  d.hidden = !shown(e);
+  return d;
+}
+function addLogs(lines) {
+  const atEnd = logLines.scrollHeight - logLines.scrollTop - logLines.clientHeight < 24;
+  for (const e of lines) {
+    let i = logs.length;
+    while (i > 0 && logs[i - 1].e[0] > e[0]) i--;
+    const el = logRow(e);
+    logLines.insertBefore(el, logs[i]?.el || null);
+    logs.splice(i, 0, { e, el });
+    if (e[1] === '!' && (e[2] === 'crash' || e[2] === 'anr') && logSheet.hidden) sheets.log.classList.add('alert');
+  }
+  if (logs.length > 5000) logs.splice(0, logs.length - 5000).forEach(l => l.el.remove());
+  if (atEnd) logLines.scrollTop = logLines.scrollHeight;
+}
+function refilter() {
+  for (const l of logs) l.el.hidden = !shown(l.e);
+  logLines.scrollTop = logLines.scrollHeight;
+}
+const levelChips = [...'VDIWE'].map(lv => {
+  const b = document.createElement('button');
+  b.type = 'button'; b.textContent = lv; b.title = `${LEVEL_NAMES[lv]} and up`;
+  b.setAttribute('aria-pressed', lv === minLevel);
+  b.onclick = () => { minLevel = lv; levelChips.forEach(c => c.setAttribute('aria-pressed', c === b)); refilter(); };
+  document.getElementById('levels').appendChild(b);
+  return b;
+});
+appOnly.onclick = () => { appOnly.setAttribute('aria-pressed', appOnly.getAttribute('aria-pressed') !== 'true'); refilter(); };
+logFind.oninput = refilter;
+logFind.addEventListener('keydown', e => { if (e.key === 'Escape') { openSheet(); sheets.log.focus(); } });
+document.getElementById('logClear').onclick = () => { logs.forEach(l => l.el.remove()); logs = []; };
+const logSave = document.getElementById('logSave');
+logSave.onclick = () => {
+  const text = logs.filter(l => !l.el.hidden).map(l => `${l.e[0]} ${logText(l.e)}\n`).join('');
+  URL.revokeObjectURL(logSave.href);
+  logSave.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' }));
+  const d = new Date(), p = n => String(n).padStart(2, '0');
+  logSave.download = `logcat-${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}-${p(d.getHours())}${p(d.getMinutes())}${p(d.getSeconds())}.txt`;
 };
 
 // Screenshot: the app's own picture from apksim, not the video's

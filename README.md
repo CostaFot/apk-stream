@@ -38,7 +38,7 @@ machine I own.
 | Location | a city, a latitude and longitude, where you are, or a walk in circles |
 | Screenshot | the screen as a PNG |
 | Restart | the app quits and starts again, on the same screen |
-| Logcat | the app's log, in a new tab |
+| Logcat | the app's log as it comes, over the screen: by level, the app's own lines, search, save. A crash's stack trace stays after the app starts again |
 
 <!-- shot: same capture as the hero, full page width: Rotate, Dark mode, Rotate -->
 <img src="assets/screenshots/turn.gif" width="700" alt="Rotate, then Dark mode">

@@ -27,11 +27,17 @@ session ends.
     message; input and ping in. It follows the window when the app turns or
     the screen changes size (`size` messages), keeps the new size for the
     next restart, and sets tilt and location (or a walk) again when the app
-    restarts or the display turns. `/views` is the screen as text (apksim's
+    restarts or the display turns. It sends the app's log to every viewer as
+    it comes (`AppLog`): I and up from apksim's stderr, which start.sh keeps
+    in `/tmp/app.log` across restarts (the only place a crash's trace
+    outlives the app), D and V from the running app's buffer, polled once a
+    second while a viewer is connected, and a line for each run's end from
+    `/tmp/app.out`. `/logcat` serves the same. `/views` is the screen as text (apksim's
     `dump-views`).
   - `player.html` decodes with WebCodecs: Back, Rotate, Size (presets, dp,
     or the front door's corner to drag), Dark mode, Tilt, Location (and a
-    walk in circles), Screenshot, Restart, Logcat, and the latency probe
+    walk in circles), Screenshot, Restart, Logcat (a sheet over the screen,
+    like Size), and the latency probe
     (`&probe=1`).
   - `prefetch.py`: on Railway, the front door's first exec in a new
     sandbox starts it; it reads what a start reads from the cold disk
@@ -189,6 +195,10 @@ staging's checkpoint whole.
   time; a second client hangs until the first disconnects. server.py holds
   it from the moment the app's window opens, so in a running session
   `spike/ctl.py` hangs: go through the page.
+- apksim prints the app's log at I and up on its stderr, and nothing below
+  that: D and V are only in the app's own buffer, which dies with it. So a
+  crash keeps its trace, but the D and V lines of its last second or so
+  (since the last poll) are gone.
 - The stream captures the X window (Xvfb + ffmpeg `x11grab`). Don't drive it
   through `android apksim -- screenshot` (~430 ms of CLI start-up per call)
   or the socket's `screenshot` (PNG only, ~106 ms on a busy frame).

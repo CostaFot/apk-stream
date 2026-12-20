@@ -22,23 +22,27 @@ server says {"t": "night", "on"} when a viewer connects and after each change),
 {"t": "tilt", "x", "y"} (which way is down, see Device), {"t": "location",
 "lat", "lon"} and {"t": "walk"} (round and round where it is; the server says
 {"t": "tilt"} and {"t": "location", "lat", "lon", "walking"} back when a
-viewer connects, and the location after each change). GET /screenshot (?at=
-the player's local time, for the file's name) is a PNG of the app's display, as
-a download.
+viewer connects, and the location after each change). The server also sends
+the app's log as it comes, {"t": "log", "lines": [[time, level, tag, message],
+...]}, everything it keeps first (AppLog). GET /screenshot (?at= the player's
+local time, for the file's name) is a PNG of the app's display, as a download.
 
 For agents (the front door's MCP endpoint drives these): GET /views is what's
 on the screen as a short list (views()), POST /act does a list of taps,
 swipes, keys, text and screen sizes and answers with the screen once it
-settles (act()), GET /logcat?n= is the end of the app's log.
+settles (act()), GET /logcat?n=&level=&app= is the end of the app's log
+(AppLog.text()).
 
 Environment: PORT, STREAM_TOKEN (required as ?t= when set), FPS, WIDTH, HEIGHT,
 SCREEN_SIDE (the X screen's side, which no window may pass), APP_EVENTS
-(apksim's stdout, which start.sh copies to a file), APP_PROFILE (the device as
+(apksim's stdout, which start.sh copies to a file), APP_LOG (its stderr, the
+same way), APP_PROFILE (the device as
 it is now, which start.sh starts the app on when it starts again), APKSIM_SOCK
 (the app's control socket, when the app runs as another user).
 """
 
 import base64
+import collections
 import ctypes
 import fcntl
 import hashlib
@@ -64,6 +68,7 @@ H = int(os.environ.get("HEIGHT", "1200"))
 DISPLAY = os.environ.get("DISPLAY", ":99")
 SIDE = int(os.environ.get("SCREEN_SIDE", "1680"))
 EVENTS = os.environ.get("APP_EVENTS", "/tmp/app.out")
+APP_LOG = os.environ.get("APP_LOG", "/tmp/app.log")
 NOW = os.environ.get("APP_PROFILE", "/tmp/profile.json")
 SOCK = os.environ.get("APKSIM_SOCK") or os.path.expanduser(
     f"~/.apksim/run/{os.environ.get('INSTANCE', 's')}/control.sock")
@@ -228,6 +233,7 @@ class Window:
                 buf += chunk
                 *lines, buf = buf.split(b"\n")
                 for line in lines:
+                    applog.event(line)
                     if size := self.read(line):
                         pending, due = (size, not self.MOVED.search(line)), time.monotonic() + 0.2
 
@@ -372,9 +378,173 @@ class Device:
         self._tilt()
 
 
+class AppLog:
+    """The app's log, for the player's Logcat and agents' /logcat.
+
+    It comes from two places that never hold the same line. apksim prints the
+    log at I and up on its stderr, which start.sh copies to APP_LOG across
+    restarts: the only place a crash's stack trace outlives the app, whose
+    own buffer dies with it. D and V are only in that buffer (the socket's
+    logcat), read about once a second while a viewer is connected, and for
+    /logcat. Each run's end, from apksim's stdout, goes in as a line of its
+    own: level "!", the tag says how (crash, anr, quit, exit).
+
+    An entry is [time, level, tag, message], the time as logcat writes it
+    ("12-20 15:45:41.219", the container's clock, apksim's too). Entries are
+    kept in the order they came, so a D line may come after an I line logged
+    after it; sorted() puts them in time order. A line of apksim's that isn't
+    a log line has no level and no tag, and the time of the line before."""
+
+    LINE = re.compile(r"^(\d\d-\d\d \d\d:\d\d:\d\d\.\d{3})\s+\d+\s+\d+\s+([VDIWEF])\s+(.*?)\s*: ?(.*)$")
+    CRASH = re.compile(rb"^DROIDSIM-RUN crash .*?\bexception=(\S+)")
+    EXIT = re.compile(rb"^DROIDSIM-RUN exit status=(\d+)")
+    LEVELS = "VDIWEF"
+    KEEP = 5000
+
+    def __init__(self):
+        self.entries = collections.deque(maxlen=self.KEEP)
+        self.n = 0                  # entries ever added: entries[-1] is the nth
+        self.cond = threading.Condition()
+        self.seen = collections.deque()  # D and V lines already taken from the buffer
+        self.seen_set = set()
+        self.polling = threading.Lock()
+        self.last = self.now()
+        self.crash = None           # the exception of the run that's ending
+        self.viewers = 0
+
+    @staticmethod
+    def now():
+        t = time.time()
+        return time.strftime("%m-%d %H:%M:%S", time.localtime(t)) + f".{int(t * 1000) % 1000:03d}"
+
+    @staticmethod
+    def own(e):
+        """apksim's own lines, not the app's."""
+        return not e[1] or e[2].startswith("droidsim") or e[2] == "apksim_engine"
+
+    def _add(self, entries):
+        if entries:
+            with self.cond:
+                self.entries.extend(entries)
+                self.n += len(entries)
+                self.cond.notify_all()
+
+    def follow(self):
+        """APP_LOG as it grows."""
+        while not os.path.exists(APP_LOG):
+            time.sleep(0.2)
+        with open(APP_LOG, "rb") as f:
+            buf = b""
+            while True:
+                chunk = f.read(1 << 16)
+                if not chunk:
+                    time.sleep(0.1)
+                    continue
+                buf += chunk
+                *lines, buf = buf.split(b"\n")
+                entries = []
+                for raw in lines:
+                    line = raw.decode(errors="replace").rstrip("\r")
+                    if not line.strip():
+                        continue
+                    if m := self.LINE.match(line):
+                        self.last = m[1]
+                        # Our own requests to the socket, which an agent's
+                        # every action adds a dozen of: never the app's.
+                        if m[3] != "droidsim-ctl":
+                            entries.append([m[1], m[2], m[3], m[4]])
+                    else:
+                        entries.append([self.last, "", "", line])
+                self._add(entries)
+
+    def event(self, line: bytes):
+        """A line of apksim's stdout: a run that ends gets a line of its own."""
+        if m := self.CRASH.match(line):
+            self.crash = m[1].decode(errors="replace").rsplit(".", 1)[-1]
+        elif m := self.EXIT.match(line):
+            status = int(m[1])
+            how, text = {1: ("crash", f"The app crashed ({self.crash or 'a fatal signal'})"),
+                         3: ("anr", "The app stopped responding (ANR)"),
+                         0: ("quit", "The app quit")}.get(status, ("exit", f"The app exited with {status}"))
+            self.crash = None
+            self._add([[self.now(), "!", how, text + " and starts again"]])
+
+    def poll(self):
+        """The D and V lines in the running app's buffer that aren't in yet."""
+        if not window.up:  # the socket would wait for the app to come back
+            return
+        with self.polling:
+            try:
+                text = ctl.cmd("logcat -t 1000 droidsim-ctl:S *:V").decode(errors="replace")
+            except Exception:
+                return
+            entries = []
+            for line in text.splitlines():
+                m = self.LINE.match(line)
+                if not m or m[2] not in ("V", "D") or line in self.seen_set:
+                    continue
+                self.seen.append(line)
+                self.seen_set.add(line)
+                if len(self.seen) > 2 * 1000:
+                    self.seen_set.discard(self.seen.popleft())
+                entries.append([m[1], m[2], m[3], m[4]])
+            self._add(entries)
+
+    def poll_while_watched(self):
+        while True:
+            time.sleep(1)
+            if self.viewers:
+                _quietly(self.poll)
+
+    def stream(self, ws: "WebSocket", stop: threading.Event):
+        """Everything kept, in time order, then what comes, to one viewer: a
+        message at most every quarter second."""
+        with self.cond:
+            self.viewers += 1
+        try:
+            self.poll()
+            upto = 0
+            while not stop.is_set():
+                with self.cond:
+                    self.cond.wait_for(lambda: self.n > upto or stop.is_set(), timeout=1)
+                    first = self.n - len(self.entries) + 1   # the number of entries[0]
+                    new = list(self.entries)[max(upto + 1 - first, 0):]
+                    fresh, upto = upto == 0, self.n
+                if fresh:
+                    new.sort(key=lambda e: e[0])
+                for i in range(0, len(new), 1000):
+                    ws.send(0x1, json.dumps({"t": "log", "lines": new[i:i + 1000]}).encode())
+                time.sleep(0.25)
+        except OSError:
+            pass
+        finally:
+            with self.cond:
+                self.viewers -= 1
+
+    def text(self, n: int, level: str = "V", app: bool = False) -> str:
+        """The last n lines at level and up, in time order, as text; app
+        leaves apksim's own out."""
+        level = level if level in self.LEVELS else "V"
+        with self.cond:
+            kept = sorted(self.entries, key=lambda e: e[0])
+        out = []
+        for e in kept:
+            t, lv, tag, msg = e
+            if lv == "!":
+                out.append(f"{t} ----- {msg} -----")
+            elif (app and self.own(e)) or self.LEVELS.index(lv or "V") < self.LEVELS.index(level):
+                continue
+            else:
+                out.append(f"{t} {lv} {tag}: {msg}" if lv else f"{t} {msg}")
+        return "".join(line + "\n" for line in out[-n:])
+
+
 window = Window(W, H)
 device = Device()
+applog = AppLog()
 threading.Thread(target=window.follow, daemon=True).start()
+threading.Thread(target=applog.follow, daemon=True).start()
+threading.Thread(target=applog.poll_while_watched, daemon=True).start()
 
 
 class WebSocket:
@@ -700,11 +870,11 @@ class Handler(BaseHTTPRequestHandler):
             except RuntimeError as e:          # "ERR ..." from the control socket
                 return self._reply(503, "application/json", json.dumps({"error": str(e)}).encode())
         if url.path == "/logcat":
-            n = max(1, min(int(parse_qs(url.query).get("n", ["80"])[0]), 1000))
-            # Without our own requests to the socket, which an agent's every
-            # action adds a dozen of.
-            return self._reply(200, "text/plain; charset=utf-8",
-                               ctl.cmd(f"logcat -t {n} droidsim-ctl:S *:V"))
+            q = parse_qs(url.query)
+            n = max(1, min(int(q.get("n", ["80"])[0]), AppLog.KEEP))
+            applog.poll()
+            return self._reply(200, "text/plain; charset=utf-8", applog.text(
+                n, q.get("level", ["V"])[0].upper(), q.get("app", ["0"])[0] in ("1", "true")).encode())
         if url.path == "/ws" and self.headers.get("Upgrade", "").lower() == "websocket":
             return self._websocket()
         self._reply(404, "text/plain", b"not found")
@@ -755,6 +925,7 @@ class Handler(BaseHTTPRequestHandler):
         stop = threading.Event()
         threading.Thread(target=video_pump, args=(ws, stop), daemon=True).start()
         threading.Thread(target=_quietly, args=(send_device, ws), daemon=True).start()
+        threading.Thread(target=_quietly, args=(applog.stream, ws, stop), daemon=True).start()
         try:
             while True:
                 opcode, data = ws.recv()

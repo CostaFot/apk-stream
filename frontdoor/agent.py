@@ -145,9 +145,17 @@ TOOLS = [
                     "screens look can't read, or to check how something looks.",
      "inputSchema": {"type": "object", "properties": {"phone": PHONE}, "required": ["phone"]}},
     {"name": "logcat",
-     "description": "The end of the app's log, for crashes and errors.",
+     "description": "The end of the app's log, oldest first, for crashes and errors. It goes back "
+                    "across restarts: a crash's stack trace is still there once the app has started "
+                    "again, and a ----- line marks each time it ended. D and V lines only from the "
+                    "app as it runs now.",
      "inputSchema": {"type": "object", "properties": {
-         "phone": PHONE, "lines": {"type": "integer", "description": "How many (default 80)."}},
+         "phone": PHONE, "lines": {"type": "integer", "description": "How many (default 80)."},
+         "level": {"type": "string", "enum": ["V", "D", "I", "W", "E"],
+                   "description": "The lowest level to include (default V, all of them)."},
+         "include_apksim": {"type": "boolean",
+                            "description": "Include the lines of apksim, the Android runtime "
+                                           "around the app (default false; there are many)."}},
          "required": ["phone"]}},
     {"name": "stop_phone",
      "description": "Stop the phone. Its app and everything in it are deleted.",
@@ -627,8 +635,13 @@ def screenshot(args, ctx):
 
 
 def logcat(args, ctx):
-    n = max(1, min(int(args.get("lines") or 80), 1000))
-    log = phone_get(session(args, ctx, wait=30), "/logcat", f"&n={n}").decode(errors="replace")
+    n = max(1, min(int(args.get("lines") or 80), 5000))
+    level = str(args.get("level") or "V").upper()
+    if level not in ("V", "D", "I", "W", "E"):
+        raise Refused(f"No such level: {args.get('level')}. One of V, D, I, W, E.")
+    app = 0 if args.get("include_apksim") else 1
+    log = phone_get(session(args, ctx, wait=30), "/logcat",
+                    f"&n={n}&level={level}&app={app}").decode(errors="replace")
     return text(log or "(the log is empty)")
 
 

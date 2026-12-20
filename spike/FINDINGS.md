@@ -795,6 +795,34 @@ image is what would make it quick (COS-429). Not a Phone's Touch test drew
 correctly on the runner's llvmpipe. Only a Compose app was tried there: the
 image is Debian trixie, whose Mesa crashes Flutter (see the survey).
 
+### The APK after the phone starts
+
+COS-429, the same day. A phone built with no app waits; `PUT /apk` gives it
+one and answers once the app is up. So the image is the same for every app,
+and the phone can start before the APK is built, as a `services:` container
+does. On the runner the phone was started in one step and given Not a Phone
+(1.2 MB) in a later one:
+
+| | GitHub runner | this machine |
+|---|---|---|
+| Image build, no app in it | 81 s, nothing cached | 0.4 s, cached |
+| `docker run` until it returns | 8 s | 0.4 s |
+| Upload until the app is up | 2.4 s | 1.6 s |
+| Upload until the first screen is read | 2.8 s | 2.1 s |
+| The same upload again (replaces the app) | not tried | 2.2 s |
+
+With the phone already running, the app's part is under 3 s; the other 89 s
+are the image, which is still built on the runner. A `services:` container
+needs an image the runner can pull, and none is published: the Android CLI
+is under the Android SDK licence, whose clause 3.4 forbids redistributing it
+(COS-429 has what was found). The workflow's `service` job is that variant,
+run only when given an image, and has not run on GitHub.
+
+A file apksim can't start is refused with apksim's reason ("not a readable
+APK: AndroidManifest.xml is empty or truncated") in 1.8 s, and the phone
+waits for another. A phone that started with its app, as every front door
+phone does, refuses the upload (409).
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

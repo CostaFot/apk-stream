@@ -403,14 +403,14 @@ function faq() {
     ['Why does this exist?',
      `The Android CLI can do a lot of cool new things lately.
       This is an experiment to see how far they go, and what it costs.`],
-    ['Is this a real phone, or an emulator?',
+    ['Is this a real device, or an emulator?',
      `Neither. apksim, one of the Android CLI’s new commands, runs Android 17 as an ordinary Linux process, with no emulated hardware.
-      Each phone gets a machine of its own, made when you start it and destroyed when it ends.`],
+      Each device gets a machine of its own, made when you start it and destroyed when it ends.`],
     ['How does the picture get here?',
      `The app draws into a window on that machine. The window is recorded as H.264 video and streamed to this tab, which decodes it.
       Your taps and keys go back the same way.`],
     ['What happens to my APK?',
-     `It’s copied to the phone’s machine. When the phone ends, the machine is destroyed and the upload is deleted.`],
+     `It’s copied to the device’s machine. When the session ends, the machine is destroyed and the upload is deleted.`],
     offline && ['My app is not connected to the internet?!',
      `I like a stress-free life of not worrying what strangers do on a machine I own.
       ${c.internet === 'password' ? 'The password turns the internet on.' : ''}`],
@@ -419,12 +419,12 @@ function faq() {
       There’s no Google Play Services, so no Google sign-in, Maps or push notifications.
       Most apps work, but expect rough edges.`],
     ['What are the limits?',
-     `A phone lasts ${c.maxMinutes} minutes, or until you close the tab.
-      ${!offline ? '' : `${c.internet === 'password' ? 'Without the password, an' : 'An'} address gets ${plural(c.ipPhones, 'phone')} at a time and ${c.ipMinutes} minutes a day.`}
-      ${c.budgetHours ? `Everyone shares ${plural(c.budgetHours, 'hour')} of phone time per day. This costs actual money.` : ''}`],
+     `A session lasts ${c.maxMinutes} minutes, or until you close the tab.
+      ${!offline ? '' : `${c.internet === 'password' ? 'Without the password, an' : 'An'} address gets ${plural(c.ipPhones, 'device')} at a time and ${c.ipMinutes} minutes a day.`}
+      ${c.budgetHours ? `Everyone shares ${plural(c.budgetHours, 'hour')} of device time per day. This costs actual money.` : ''}`],
     ['Can my agent use it?',
-     `Yes. Point it at the MCP endpoint, <code>${esc(location.origin)}/mcp</code>. It can start a phone, read the screen as text, tap, type, swipe, take screenshots and read logcat.
-      ${offline ? 'Without a key, its phones are offline.' : ''}`],
+     `Yes. Point it at the MCP endpoint, <code>${esc(location.origin)}/mcp</code>. It can start a device, read the screen as text, tap, type, swipe, take screenshots and read logcat.
+      ${offline ? 'Without a key, its devices are offline.' : ''}`],
     ['What can’t it do yet?',
      `No sound, no pinch to zoom, and no camera.`],
   ].filter(Boolean);

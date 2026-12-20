@@ -74,21 +74,31 @@ session ends.
   tools, for an agent on a CI runner or this machine. `phonetools.py` there
   is a link to the front door's. With `PHONE_MINUTES` every answer ends with
   the time the agent has used.
-- `qa/`: one agent tests the app on one phone to one charter and writes a
-  report (COS-431).
-  - `test.sh`: the whole of it, for a phone that is already running: builds
-    the prompt (`prompt.md`, then the charter), runs the agent command in an
+- `qa/`: agents test the app, one phone and one charter each, and their
+  reports become one (COS-431, COS-432).
+  - `test.sh`: one agent, for a phone that is already running: builds the
+    prompt (`prompt.md`, then the charter), runs the agent command in an
     empty folder with only the phone's tools, and writes `report.json`. The
     agent is Claude Code unless `AGENT` says otherwise; its header says what
-    a replacement gets and must leave.
+    a replacement gets and must leave. 3 minutes by default (`MINUTES`):
+    about $0.25 a charter on Sonnet, and the cost follows the time.
   - `charters/`: what to test, one markdown file each (features, layouts,
     stability). A charter can be any file.
   - `report.schema.json`: the report. A contract, like the tool names: add,
     don't rename. `run` (charter, time, turns, cost, tokens) is `report.py`'s,
     which also checks the agent's report against the schema.
-- `actions/test/`: `test.sh` as a composite action, for a workflow here or in
-  another repo. `.github/workflows/qa-charter.yml` runs it by hand on Not a
-  Phone and uploads the report.
+  - `merge.py`: several reports as one, a bug that several agents reported
+    listed once (crashes by exception or stack frame, the rest by the words
+    of title and what happened; its docstring has the rule and `SAME`, the
+    threshold). No model. Also writes the pull request comment's markdown.
+  - `comment.py`: puts that comment on a pull request, or updates the one
+    already there (found by `merge.MARK` on its first line).
+- `actions/`: the three blocks as composite actions, plain shell, for a
+  workflow here or in another repo: `phone` (builds the session image,
+  starts a phone, gives it the APK), `test` (`test.sh`) and `report`
+  (`merge.py`, `comment.py`). `.github/workflows/qa-charter.yml` runs one
+  charter by hand on Not a Phone; `qa-mob.yml` runs the three at once, a
+  runner and a phone each, and comments on the pull request it is given.
 - `sample/`: Not a Phone, our sample app (Compose, release build). Sixteen
   hardware tests that show what the stream does and say what it can't (sound,
   two fingers, a camera); a test that can tell marks itself. The seventeenth,

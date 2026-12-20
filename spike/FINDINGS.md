@@ -873,6 +873,45 @@ CLAUDE.md (ours describes the Crash test). `--json-schema` makes Claude Code
 answer in the report's schema; `report.py` checks it again, for agents that
 aren't Claude Code.
 
+**Three minutes is the default** since the same day: on this machine the
+stability charter then took 2 min 16 s and $0.25 and still reported both
+crashes with their traces. Enough to see whether the idea works; `MINUTES`
+buys a second pass.
+
+## Three agents, one comment
+
+COS-432, 2026-12-20. `qa-mob.yml` runs the three charters at once, a runner
+and a phone each, and `qa/merge.py` makes one pull request comment of their
+reports (run 50662560263, on pull request 1, a test one):
+
+| | features | layouts | stability |
+|---|---|---|---|
+| Agent's time, of 3 min | 2 min 25 s | 2 min 10 s | 2 min 16 s |
+| Turns | 64 | 84 | 52 |
+| Cost | $0.28 | $0.39 | $0.28 |
+
+The run took 4 min 36 s from start to comment, about 4 minutes a job (the
+image build is 85 s of each), and $0.94 in all. Ten bugs came in and seven
+went out: Throw's crash from all three, Touch's progress lost on a
+configuration change from two, Scroll's counter from two. This time two
+agents found what the first run's agents had filed under "not bugs": Scroll
+says there is no battery while the Battery test finds one, and Scroll's
+header stops at part 30 of 42. Nobody pressed Freeze in three minutes.
+
+**Which bugs are the same**, with no model. A crash by its root exception
+(the last "Caused by", with its message) or a stack frame in common: agents
+quote different frames of the same trace, one the outer exception's and one
+the cause's, so the top frame alone would have kept them apart. Anything
+else by the words of its title and what happened, rare words counting for
+more. On three real reports of the same app the same bug scored 0.14 to 0.30
+and different bugs 0.06 or less; the line is at 0.12. A handful of reports
+is all that number rests on. It leans towards two entries, and a merged
+entry keeps every agent's own title.
+
+**One comment.** A stub agent's run wrote the comment ("no bugs", what was
+covered); the real run after it rewrote the same comment, found again by a
+marker on its first line.
+
 ## Not yet known
 
 - Latency from other places and to other regions: one route was measured

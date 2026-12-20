@@ -470,7 +470,15 @@ def run(s, todo):
 
 def look(args, ctx):
     s = session(args, ctx, wait=100)
-    return text(screen(views(s), s))
+    v = views(s)
+    # A phone is ready once its app answers, which can be a moment before
+    # the app has put anything on the screen: give it a few seconds.
+    for _ in range(10):
+        if v["items"] or v.get("canvas"):
+            break
+        time.sleep(0.5)
+        v = views(s)
+    return text(screen(v, s))
 
 
 def tap(args, ctx):

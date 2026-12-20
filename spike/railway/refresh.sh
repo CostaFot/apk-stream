@@ -6,7 +6,9 @@
 # copies the files over the old ones, saves the checkpoint under the same
 # name (which replaces it), then boots it once more to check that the files
 # came through. Everything else in the checkpoint stays: the packages,
-# apksim, app.apk, any other /app/samples/<name>.
+# apksim, app.apk, any other /app/samples/<name>. Before saving, warm.sh
+# starts a phone twice, which leaves droidsim's caches and /app/prefetch.list
+# (what a phone reads from a cold disk) in the checkpoint: ~30 s more.
 #
 # .github/workflows/checkpoint.yml runs it on every push to main that changes
 # session/ or frontdoor/samples/, with a project token in RAILWAY_TOKEN. By
@@ -46,11 +48,12 @@ cleanup() {
 }
 trap cleanup EXIT
 mkdir -p "$stage/app" "$stage/root"
-cp session/profile.json session/server.py session/player.html session/start.sh session/limits.sh "$stage/app/"
-cp spike/railway/restart.sh spike/railway/cpu.sh "$stage/root/"
+cp session/profile.json session/server.py session/player.html session/start.sh session/limits.sh \
+   session/prefetch.py "$stage/app/"
+cp spike/railway/restart.sh spike/railway/cpu.sh spike/railway/warm.sh spike/railway/pagemap.py "$stage/root/"
 git rev-parse HEAD > "$stage/app/checkpoint-commit"
-files=(app/profile.json app/server.py app/player.html app/start.sh app/limits.sh app/checkpoint-commit
-       root/restart.sh root/cpu.sh)
+files=(app/profile.json app/server.py app/player.html app/start.sh app/limits.sh app/prefetch.py
+       app/checkpoint-commit root/restart.sh root/cpu.sh root/warm.sh root/pagemap.py)
 # A sample's folder is replaced whole, so a part dropped from it goes too.
 samples=()
 for d in frontdoor/samples/*/; do
@@ -91,6 +94,8 @@ tar czf - -C "$stage" --owner=0 --group=0 "${files[@]}" | x "$id" 'tar xzf - -C 
   { echo "refresh: the files in sandbox $id don't match; not saving" >&2; exit 1; }
 # The user the app runs as, with the Android CLI in its home (session/limits.sh).
 x "$id" 'bash /app/limits.sh prepare' </dev/null
+# droidsim's caches and the prefetch list (warm.sh).
+x "$id" 'bash /root/warm.sh' </dev/null
 railway sandbox checkpoint create "$CHECKPOINT" --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null
 railway sandbox destroy --id "$id" -p "$PROJECT" -e "$ENVIRONMENT" </dev/null >/dev/null 2>&1 || true
 
@@ -104,4 +109,6 @@ if [ "$got" != "$want" ]; then
 fi
 x "$id" 'id phone >/dev/null && test -L /root/.android' </dev/null ||
   { echo "refresh: a fresh boot of $CHECKPOINT has no user for the app (limits.sh prepare)" >&2; exit 1; }
+x "$id" 'test -s /app/prefetch.list && test -d /home/phone/.apksim/cache/webview && test ! -e /home/phone/.apksim/run/s' </dev/null ||
+  { echo "refresh: a fresh boot of $CHECKPOINT has no prefetch list or caches, or a phone's data (warm.sh)" >&2; exit 1; }
 echo "refresh: $CHECKPOINT holds $(git rev-parse --short HEAD); checked on a fresh boot"

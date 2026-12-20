@@ -15,6 +15,8 @@ on:
       - spike/railway/refresh.sh
       - spike/railway/restart.sh
       - spike/railway/cpu.sh
+      - spike/railway/warm.sh
+      - spike/railway/pagemap.py
       - .github/workflows/checkpoint.yml
   workflow_dispatch:
 

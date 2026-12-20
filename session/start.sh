@@ -22,9 +22,13 @@ EVENTS=${APP_EVENTS:-/tmp/app.out}
 # it again on this profile, so it draws for the right shape from the start.
 ORIENTATION=${APP_ORIENTATION:-/tmp/orientation}
 rm -f "$ORIENTATION"
-python3 -c 'import json, sys
+# The distribution's Python, not whatever PATH finds first: in a Railway
+# sandbox that is a mise shim, a 216 MB binary read cold before Python starts.
+PY=/usr/bin/python3; [ -x "$PY" ] || PY=python3
+# Not needed until the app turns, so it doesn't hold up the start.
+"$PY" -c 'import json, sys
 p = json.load(open(sys.argv[1])); p["width"], p["height"] = p["height"], p["width"]
-json.dump(p, open(sys.argv[2], "w"))' /app/profile.json /tmp/profile-landscape.json
+json.dump(p, open(sys.argv[2], "w"))' /app/profile.json /tmp/profile-landscape.json &
 # Only DISPLAY: apksim finds X11 by itself, and SDL_VIDEODRIVER=x11 would reach
 # the app too, where a game's own SDL (built for Android) quits with "x11 not
 # available". The tunable lets glibc 2.41+ load libraries that ask for an
@@ -77,7 +81,7 @@ install_parts() {
   fi
   # The front door names the base part base.apk.
   pkg=$(cli analyze --analysis=basic --format=json /app/parts/base.apk |
-    python3 -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["basic"]["appInfo"]["packageName"])')
+    "$PY" -c 'import json,sys; print(json.load(sys.stdin)["results"][0]["basic"]["appInfo"]["packageName"])')
   [ -n "$pkg" ] || { echo "apk-stream: couldn't read the package name from base.apk" >&2; return 1; }
   echo "$pkg"
 }
@@ -88,7 +92,8 @@ if compgen -G '/app/parts/*.apk' > /dev/null; then
 else
   APP=(/app/app.apk)
 fi
-sleep 1
+# The app's window needs the display: wait for Xvfb's socket, at most 5 s.
+for _ in $(seq 1 250); do [ -S /tmp/.X11-unix/X99 ] && break; sleep 0.02; done
 
 if [ "${APP[0]}" != run ] || [ -n "${APP[1]}" ]; then
   (
@@ -108,4 +113,4 @@ fi
 # server.py stays root, outside the app's caps, and finds the app's socket in
 # the app's home.
 [ -n "${APP_USER:-}" ] && export APKSIM_SOCK="/home/$APP_USER/.apksim/run/s/control.sock"
-exec python3 /app/server.py
+exec "$PY" /app/server.py

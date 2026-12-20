@@ -88,7 +88,9 @@ class Ctl:
                 self.sock, self.buf = s, b""
                 return
             except OSError:
-                time.sleep(0.5)
+                # Often while the app is still starting: the front door's
+                # first /display waits here, so look again soon.
+                time.sleep(0.05)
 
     def _read(self, n):
         while len(self.buf) < n:

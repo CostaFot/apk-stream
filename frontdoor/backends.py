@@ -58,7 +58,8 @@ def _wait_ready(url, token, deadline, log_tail):
                 if r.status == 200:
                     return
         except Exception:
-            time.sleep(0.5)
+            # Most often the session server isn't listening yet.
+            time.sleep(0.2)
         # start.sh says "apk-stream: ..." when the app can't start at all.
         if time.time() - checked > 3:
             checked = time.time()
@@ -145,9 +146,10 @@ class Railway:
     def _exec(self, sid, command, **kw):
         return self._cli("sandbox", "exec", "--id", sid, "--", command, **kw)
 
-    def _copy_in(self, sid, path, step):
-        # APKs store native libraries uncompressed, so gzip about halves
-        # what has to cross the network.
+    def _packed(self, path, step):
+        """What carries `path` into the sandbox: a gzip or tar process to read
+        from, and the command that unpacks it there. APKs store native
+        libraries uncompressed, so gzip about halves what crosses the network."""
         if os.path.isdir(path):
             size = sum(os.path.getsize(os.path.join(path, f)) for f in os.listdir(path))
             step("copy", f"{size / 1e6:.1f} MB of split APKs into the sandbox, gzipped")
@@ -157,12 +159,7 @@ class Railway:
             step("copy", f"{os.path.getsize(path) / 1e6:.1f} MB into the sandbox, gzipped")
             cmd = ["gzip", "-1", "-c", path]
             into = "rm -rf /app/parts; gunzip > /app/app.apk"
-        gz = subprocess.Popen(cmd, stdout=subprocess.PIPE)
-        try:
-            self._exec(sid, into, stdin=gz.stdout, timeout=600)
-        finally:
-            gz.stdout.close()
-            gz.wait()
+        return subprocess.Popen(cmd, stdout=subprocess.PIPE), into
 
     def _url(self, sid, deadline):
         while time.time() < deadline:
@@ -181,7 +178,13 @@ class Railway:
     def start(self, path, token, step, started, preinstalled=None, online=False):
         """preinstalled: a split set already in the checkpoint, at
         /app/samples/<preinstalled>, to run instead of copying `path` in.
-        online: let the app reach the internet (session/limits.sh)."""
+        online: let the app reach the internet (session/limits.sh).
+
+        Every Railway CLI call is a round trip of ~0.6 s from the front door,
+        so there are as few as the start allows, one after another: create,
+        the first exec (as soon as the sandbox takes one), and one exec that
+        copies the APK in and starts the phone. Finding the sandbox's URL runs
+        beside them."""
         step("boot", f"a sandbox from checkpoint {self.checkpoint}")
         _, out = self._cli("sandbox", "create", "--checkpoint", self.checkpoint,
                            "--private-network", "--domain", "8080",
@@ -191,43 +194,69 @@ class Railway:
                       f"{self.where} ({sid[:8]})")
         started(phone)
         try:
+            # Its domain shows in `sandbox list` once it is published.
+            found = {}
+
+            def look():
+                try:
+                    found["url"] = self._url(sid, time.time() + 60)
+                except StartFailed as e:
+                    found["error"] = e
+            finder = threading.Thread(target=look, daemon=True)
+            finder.start()
+
+            # The checkpoint's disk comes up cold: read alone, what the start
+            # needs comes at ~100 MB/s, and the app took ~7 s to start instead
+            # of ~2. prefetch.py reads it all ahead, 32 reads at a time, while
+            # the APK travels (session/prefetch.py). The first exec the sandbox
+            # takes starts it, so it is also the wait for the sandbox to boot.
+            # A checkpoint from before prefetch.py has the old way: the whole
+            # apksim pack, one file at a time.
+            extra = f" /app/samples/{preinstalled}" if preinstalled else ""
+            old = f"find /root/.android/cli/packs{extra} -type f -print0 | xargs -0 cat > /dev/null"
+            warm = (f"if [ -f /app/prefetch.py ]; then w='/usr/bin/python3 /app/prefetch.py{extra}'; "
+                    f"else w='{old}'; fi; "
+                    "setsid nohup sh -c \"$w\" > /tmp/prefetch.log 2>&1 < /dev/null &")
             deadline = time.time() + 90
-            while self._exec(sid, "true", check=False, timeout=30)[0] != 0:
+            while self._exec(sid, warm, check=False, timeout=30)[0] != 0:
                 if time.time() > deadline:
                     raise StartFailed("The device took too long to start. Try again in a minute.")
-                time.sleep(0.5)
-            # The checkpoint's disk comes up cold, and a cold apksim pack makes
-            # the app start in ~7 s instead of ~2 s. Read it in while the APK
-            # travels.
-            warm = "/root/.android/cli/packs"
-            if preinstalled:
-                warm += f" /app/samples/{preinstalled}"
-            self._cli("sandbox", "exec", "--id", sid, "--detach", "--",
-                      f"find {warm} -type f -print0 | xargs -0 cat > /dev/null",
-                      check=False, timeout=30)
-            if preinstalled:
-                step("copy", f"nothing: the checkpoint has {preinstalled}")
-                rc, _ = self._exec(sid, f"test -f /app/samples/{preinstalled}/base.apk && "
-                                        f"ln -sfn /app/samples/{preinstalled} /app/parts",
-                                   check=False, timeout=30)
-                if rc != 0:
-                    raise StartFailed(f"The checkpoint has no /app/samples/{preinstalled}: "
-                                      "run spike/railway/setup.sh again.")
-            else:
-                self._copy_in(sid, path, step)
-            step("start", "waiting for the app's first frame")
+                time.sleep(0.3)
+
             # limits.sh caps what the app may cost (CPU, memory, what it sends),
             # cuts its network unless online, and makes the user it runs as;
             # without it nothing starts.
             # Only start.sh goes in the background: a backgrounded list would
             # keep exec's output open, and exec would never return.
-            self._exec(sid, (
+            launch = (
                 f"cd /app; APP_ONLINE={int(online)} bash /app/limits.sh || exit 1; "
                 "export PATH=/root/.local/bin:$PATH ANDROID_CLI_APKSIM=1 APP_USER=phone "
                 "LIBGL_ALWAYS_SOFTWARE=1 GALLIUM_DRIVER=llvmpipe PORT=8080 FPS=30 APP_EXTRAS= "
                 f"STREAM_TOKEN={token}; "
-                "setsid nohup bash /app/start.sh > /tmp/session.log 2>&1 < /dev/null &"), timeout=60)
-            phone.url = self._url(sid, time.time() + 60)
+                "setsid nohup bash /app/start.sh > /tmp/session.log 2>&1 < /dev/null &")
+            if preinstalled:
+                step("copy", f"nothing: the checkpoint has {preinstalled}")
+                rc, _ = self._exec(sid, f"test -f /app/samples/{preinstalled}/base.apk || exit 3; "
+                                        f"ln -sfn /app/samples/{preinstalled} /app/parts; {launch}",
+                                   check=False, timeout=60)
+                if rc == 3:
+                    raise StartFailed(f"The checkpoint has no /app/samples/{preinstalled}: "
+                                      "run spike/railway/setup.sh again.")
+                if rc != 0:
+                    print(f"railway sandbox exec (start) exited {rc}", flush=True)
+                    raise StartFailed(NO_DEVICE)
+            else:
+                gz, into = self._packed(path, step)
+                try:
+                    self._exec(sid, f"{into} || exit 1; {launch}", stdin=gz.stdout, timeout=600)
+                finally:
+                    gz.stdout.close()
+                    gz.wait()
+            step("start", "waiting for the app's first frame")
+            finder.join()
+            if "error" in found:
+                raise found["error"]
+            phone.url = found["url"]
             _wait_ready(phone.url, token, time.time() + READY_TIMEOUT,
                         lambda: self._exec(sid, "tail -40 /tmp/session.log", check=False)[1])
             return phone

@@ -39,7 +39,9 @@ prepare() {
     chown -R "$APP_USER:$APP_USER" "$home/.android"
   fi
   # The launcher sits in /root/.local/bin, which the app's user can't reach.
-  install -m 755 /root/.local/bin/android /usr/local/bin/android
+  # Copied once: a phone's start shouldn't read and write its 6 MB again.
+  [ /usr/local/bin/android -nt /root/.local/bin/android ] ||
+    install -m 755 /root/.local/bin/android /usr/local/bin/android
   # Flags in ~/.androidrc go on every call to the CLI: no usage metrics to
   # Google, also from a call typed by hand in the sandbox.
   printf -- '--no-metrics\n' > /root/.androidrc

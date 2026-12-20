@@ -39,7 +39,7 @@ x 'curl -fsSL https://dl.google.com/android/cli/latest/linux_x86_64/install.sh |
   PATH=/root/.local/bin:$PATH ANDROID_CLI_APKSIM=1 android --no-metrics apksim -- --version'
 
 # exec passes stdin through, which is how files get in.
-tar czf - -C session app.apk profile.json server.py player.html start.sh limits.sh |
+tar czf - -C session app.apk profile.json server.py player.html start.sh limits.sh prefetch.py |
   rs exec --id "$ID" -- 'mkdir -p /app && tar xzf - -C /app' 2>&1 | q
 # The user the app runs as, with the Android CLI in its home.
 x 'bash /app/limits.sh prepare'
@@ -50,7 +50,12 @@ for d in frontdoor/samples/*/; do
 done
 rs exec --id "$ID" -- 'cat > /root/restart.sh' < spike/railway/restart.sh 2>&1 | q
 rs exec --id "$ID" -- 'cat > /root/cpu.sh' < spike/railway/cpu.sh 2>&1 | q
+rs exec --id "$ID" -- 'cat > /root/warm.sh' < spike/railway/warm.sh 2>&1 | q
+rs exec --id "$ID" -- 'cat > /root/pagemap.py' < spike/railway/pagemap.py 2>&1 | q
 git rev-parse HEAD | rs exec --id "$ID" -- 'cat > /app/checkpoint-commit' 2>&1 | q
+# droidsim's caches and /app/prefetch.list, what a phone reads from a cold
+# disk (warm.sh): a phone's start reads it ahead (session/prefetch.py).
+x 'bash /root/warm.sh'
 
 rs checkpoint create apk-stream-session --id "$ID" 2>&1 | q
 echo "set up in sandbox $ID ($ENVIRONMENT); destroy it with: railway sandbox destroy --id $ID -e $ENVIRONMENT"
